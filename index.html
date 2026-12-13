@@ -62,13 +62,14 @@
       saturnDoneInfo: "Hace mucho frio fuera",
       saturnSuccess: "hace mucho frio fuera",
       coldCabinExitHint: "hace mucho frio, sería mejor salir.",
-      fireplaceLit: "La chimenea está encendida. Que bonita caseta.",
+      fireplaceLit: "La chimenea está encendida. Que bonita cabaña.",
       tvSuccess: "EL mundo oculto se ha descubierto. Escucha!",
       turntableOn: "El tocadiscos está sonando. Arriba la marcha!",
       turntableSongSuccess: "La vida siempre se comparte, y que menos que relajados.",
       sofaSuccess: "Creo que sé donde está la corona.Haz que ¡Brille!",
       needSofaFirst: "Hay que descansar primero.",
       lighterGrabbed: "Arrastra hasta la corona. Y haz que brille.",
+	  lighterHidAgain: "¡Se te ha resbalado! Busca dónde se ha escondido ahora.",
       candlesLitWindWarning: "¡Que el viento no apague las velas!, aunque ¿no habría que apagarlas?.",
       candlesNotLitYet: "Quiero encender la corona, pero ¿con qué?.",
       wrongAnswer: "Respuesta incorrecta. Vuelve a empezar.",
@@ -420,7 +421,42 @@
       state.snowmanSnowflakeMat.emissiveIntensity = solved ? 0.85 : 0.25;
     }
   };
+  
+  const LIGHTER_HIDING_SPOTS = [
+    // --- En el suelo y la alfombra ---
+    { x: -1.45, y: 0.02, z: -1.65, rotY: 0.65 },   // Alfombra izquierda (delante del sofá)
+    { x: 1.55,  y: 0.02, z: -1.75, rotY: -0.8 },   // Alfombra derecha (delante del sofá)
+    { x: 1.65,  y: 0.02, z: -3.55, rotY: 1.2 },    // Entre la mesa y el sofá lateral derecho
+    { x: -1.85, y: 0.02, z: -4.45, rotY: 0.35 },   // Entre el tocadiscos y la chimenea
+    { x: 1.15,  y: 0.02, z: -4.55, rotY: -1.1 },   // Delante de la chimenea (lado derecho)
+    { x: -2.45, y: 0.02, z: -2.65, rotY: 0.9 },    // Izquierda de la mesa (zona central)
+    { x: -0.15, y: 0.02, z: -4.95, rotY: 0.15 },   // Delante de la rejilla de la chimenea
 
+    // --- Sobre muebles, mesa y chimenea (con altura Y ajustada) ---
+    { x: -0.25, y: 0.52, z: -2.55, rotY: -0.45 },  // Esquina izquierda de la mesa de centro
+    { x: 0.95,  y: 0.52, z: -2.95, rotY: 1.05 },   // Esquina derecha de la mesa (cerca de la tarta)
+    { x: -1.75, y: 0.57, z: -3.75, rotY: 0.5 },    // Al lado del tocadiscos
+    { x: -0.95, y: 0.53, z: -0.68, rotY: -0.3 },   // Sobre el cojín izquierdo del sofá principal
+    { x: 1.15,  y: 0.53, z: -0.68, rotY: 0.85 },   // Sobre el cojín derecho del sofá principal
+    { x: -0.95, y: 0.26, z: -6.35, rotY: 0.2 },    // Escalón de piedra izquierdo de la chimenea
+    { x: 1.65,  y: 0.26, z: -6.35, rotY: -0.7 }    // Escalón de piedra derecho de la chimenea
+  ];
+
+  const hideLighterInNewSpot = () => {
+    state.draggingLighter = false;
+    if (!state.lighterGroup || !state.THREE) return;
+
+    const current = state.lighterHomePos;
+    const candidates = LIGHTER_HIDING_SPOTS.filter(
+      (s) => !current || Math.hypot(s.x - current.x, s.z - current.z) > 0.3
+    );
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)] || LIGHTER_HIDING_SPOTS[0];
+
+    state.lighterHomePos = new state.THREE.Vector3(chosen.x, chosen.y, chosen.z);
+    state.lighterGroup.position.copy(state.lighterHomePos);
+    state.lighterGroup.rotation.y = chosen.rotY;
+  };
+	
   const resetLighterPosition = () => {
     state.draggingLighter = false;
     if (state.lighterGroup && state.lighterHomePos) {
@@ -2016,34 +2052,107 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     return group;
   };
 
-  const createPlanet = (THREE, { radius, color, ringColor = null, tilt = 0.3 }) => {
+const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
+    const c = document.createElement("canvas");
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext("2d");
+
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Bandas atmosféricas horizontales
+    for (let y = 0; y < 128; y += 6) {
+      ctx.fillStyle = y % 12 === 0 ? bandHex : spotHex;
+      ctx.globalAlpha = 0.14 + Math.random() * 0.2;
+      ctx.fillRect(0, y, 256, 3 + Math.random() * 5);
+    }
+
+    // Tormentas / manchas sutiles
+    for (let i = 0; i < 14; i++) {
+      ctx.fillStyle = i % 2 === 0 ? bandHex : "#ffffff";
+      ctx.globalAlpha = 0.12;
+      ctx.beginPath();
+      ctx.ellipse(
+        Math.random() * 256,
+        16 + Math.random() * 96,
+        8 + Math.random() * 18,
+        3 + Math.random() * 6,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const createPlanet = (THREE, {
+    radius,
+    color,
+    bandColor = "#ffffff",
+    spotColor = "#0f172a",
+    ringColor = null,
+    tilt = 0.3,
+    hasMoon = false
+  }) => {
     const group = new THREE.Group();
+    const baseColorStr = `#${new THREE.Color(color).getHexString()}`;
+    const planetTex = createPlanetTexture(THREE, baseColorStr, bandColor, spotColor);
+
     const planetMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 24, 24),
-      new THREE.MeshStandardMaterial({ color, roughness: 0.65, metalness: 0.1 })
+      new THREE.SphereGeometry(radius, 28, 28),
+      new THREE.MeshStandardMaterial({
+        map: planetTex,
+        roughness: 0.62,
+        metalness: 0.08
+      })
     );
+    planetMesh.rotation.z = tilt * 0.4;
     group.add(planetMesh);
 
+    // Halo atmosférico suave
     const atmo = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 1.18, 20, 20),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.18, depthWrite: false })
+      new THREE.SphereGeometry(radius * 1.18, 22, 22),
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
     );
     group.add(atmo);
 
+    // Sistema de anillos (opcional)
     if (ringColor) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(radius * 1.45, radius * 2.25, 36),
+        new THREE.RingGeometry(radius * 1.42, radius * 2.35, 42),
         new THREE.MeshBasicMaterial({
           color: ringColor,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.58,
+          opacity: 0.56,
           depthWrite: false
         })
       );
-      ring.rotation.x = Math.PI / 2.4;
+      ring.rotation.x = Math.PI / 2.35;
       ring.rotation.y = tilt;
       group.add(ring);
+    }
+
+    // Luna pequeña orbitando (opcional)
+    if (hasMoon) {
+      const moon = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 0.22, 12, 12),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 })
+      );
+      moon.position.set(radius * 1.85, radius * 0.35, 0);
+      group.add(moon);
     }
 
     return group;
@@ -2253,8 +2362,17 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     moonGroup.add(moonCore, moonHalo);
     scene.add(moonGroup);
 
-    state.planets = [];
-    const saturn = createPlanet(THREE, { radius: 1.35, color: 0xfde68a, ringColor: 0xe0f2fe, tilt: 0.4 });
+	state.planets = [];
+
+    // 1. Saturno (interactivo - mantiene su hitbox para el acertijo)
+    const saturn = createPlanet(THREE, {
+      radius: 1.4,
+      color: 0xfde68a,
+      bandColor: "#f59e0b",
+      spotColor: "#fef3c7",
+      ringColor: 0xe0f2fe,
+      tilt: 0.42
+    });
     saturn.position.set(-18, 26, -52);
     saturn.userData = { rotSpeed: 0.25 };
     const saturnHitbox = new THREE.Mesh(
@@ -2266,17 +2384,100 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     scene.add(saturn);
     state.planets.push(saturn);
 
-    const iceGiant = createPlanet(THREE, { radius: 0.85, color: 0x38bdf8 });
+    // 2. Gigante de hielo (tipo Neptuno) con luna
+    const iceGiant = createPlanet(THREE, {
+      radius: 0.95,
+      color: 0x38bdf8,
+      bandColor: "#0284c7",
+      spotColor: "#bae6fd",
+      tilt: 0.22,
+      hasMoon: true
+    });
     iceGiant.position.set(4, 31, -56);
     iceGiant.userData = { rotSpeed: 0.35 };
     scene.add(iceGiant);
     state.planets.push(iceGiant);
 
-    const amberPlanet = createPlanet(THREE, { radius: 0.65, color: 0xfb923c });
-    amberPlanet.position.set(28, 16, -44);
-    amberPlanet.userData = { rotSpeed: 0.2 };
-    scene.add(amberPlanet);
-    state.planets.push(amberPlanet);
+    // 3. Planeta rojizo (tipo Marte)
+    const marsPlanet = createPlanet(THREE, {
+      radius: 0.72,
+      color: 0xf97316,
+      bandColor: "#9a3412",
+      spotColor: "#fdba74",
+      tilt: -0.25
+    });
+    marsPlanet.position.set(27, 17, -45);
+    marsPlanet.userData = { rotSpeed: 0.28 };
+    scene.add(marsPlanet);
+    state.planets.push(marsPlanet);
+
+    // 4. Gigante gaseoso (tipo Júpiter) con bandas y luna
+    const jupiter = createPlanet(THREE, {
+      radius: 1.65,
+      color: 0xfdba74,
+      bandColor: "#b45309",
+      spotColor: "#fffbeb",
+      tilt: 0.15,
+      hasMoon: true
+    });
+    jupiter.position.set(-34, 19, -58);
+    jupiter.userData = { rotSpeed: 0.32 };
+    scene.add(jupiter);
+    state.planets.push(jupiter);
+
+    // 5. Planeta anillado violeta / exoplaneta
+    const violetRinged = createPlanet(THREE, {
+      radius: 0.88,
+      color: 0xc084fc,
+      bandColor: "#7e22ce",
+      spotColor: "#f3e8ff",
+      ringColor: 0xf472b6,
+      tilt: -0.48
+    });
+    violetRinged.position.set(36, 28, -54);
+    violetRinged.userData = { rotSpeed: 0.3 };
+    scene.add(violetRinged);
+    state.planets.push(violetRinged);
+
+    // 6. Planeta esmeralda / turquesa (tipo Urano) con anillo fino
+    const uranus = createPlanet(THREE, {
+      radius: 0.82,
+      color: 0x2dd4bf,
+      bandColor: "#0f766e",
+      spotColor: "#ccfbf1",
+      ringColor: 0x99f6e4,
+      tilt: 1.15
+    });
+    uranus.position.set(-6, 17, -48);
+    uranus.userData = { rotSpeed: 0.24 };
+    scene.add(uranus);
+    state.planets.push(uranus);
+
+    // 7. Planeta dorado lejano
+    const venusPlanet = createPlanet(THREE, {
+      radius: 0.58,
+      color: 0xfef08a,
+      bandColor: "#eab308",
+      spotColor: "#ffffff",
+      tilt: 0.1
+    });
+    venusPlanet.position.set(14, 21, -50);
+    venusPlanet.userData = { rotSpeed: 0.18 };
+    scene.add(venusPlanet);
+    state.planets.push(venusPlanet);
+
+    // 8. Planeta azul profundo en el horizonte izquierdo
+    const deepBluePlanet = createPlanet(THREE, {
+      radius: 0.68,
+      color: 0x60a5fa,
+      bandColor: "#1d4ed8",
+      spotColor: "#dbeafe",
+      tilt: -0.2
+    });
+    deepBluePlanet.position.set(-26, 33, -60);
+    deepBluePlanet.userData = { rotSpeed: 0.26 };
+    scene.add(deepBluePlanet);
+    state.planets.push(deepBluePlanet);
 
     state.comets = [];
     const comet1 = createComet(THREE, 1.15, 0x7dd3fc);
@@ -3757,7 +3958,7 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     }
   };
 
-  // ============================================
+// ============================================
   // Lógica de interacción de enigmas
   // ============================================
   const handleSaturnClick = () => {
@@ -4000,6 +4201,7 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
         showToast(CONTENT.toasts.candlesLitWindWarning);
       },
       onCancel: () => {
+        hideLighterInNewSpot();
         showToast(CONTENT.toasts.candlesNotLitYet);
       }
     });
@@ -4118,7 +4320,7 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
           pl.rotation.y += (pl.userData.rotSpeed || 0.25) * dt;
         });
 
-		state.comets.forEach((c) => {
+        state.comets.forEach((c) => {
           const u = c.userData;
           const progress = ((elapsed * u.speed) + u.phase) % 1;
           const x = u.startX + (u.endX - u.startX) * progress;
@@ -4366,79 +4568,67 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("orientationchange", () => setTimeout(onResize, 120), { passive: true });
 
-	container.addEventListener("pointermove", (e) => {
-      if (state.draggingLighter && state.viewMode === "interior" && state.lighterGroup) {
-        const floorPt = projectPointerToFloor(e.clientX, e.clientY, 0.02);
-        if (floorPt) {
-          state.lighterGroup.position.set(floorPt.x, 0.45, floorPt.z);
-        }
+    // Libera la captura de puntero de forma segura
+    const releasePointerCaptureSafe = (pointerId) => {
+      if (pointerId !== undefined) {
+        try {
+          if (container.hasPointerCapture(pointerId)) {
+            container.releasePointerCapture(pointerId);
+          }
+        } catch (_) {}
       }
-    }, { passive: true });
-
-    container.addEventListener("pointerup", (e) => {
-      if (!state.draggingLighter) return;
-      state.draggingLighter = false;
-
-      const floorPt = projectPointerToFloor(e.clientX, e.clientY, 0.02);
-      const cakeX = state.cakeGroup ? state.cakeGroup.position.x : 0.45;
-      const cakeZ = state.cakeGroup ? state.cakeGroup.position.z : -2.75;
-      const distToCake = floorPt ? Math.hypot(floorPt.x - cakeX, floorPt.z - cakeZ) : 999;
-
-      resetLighterPosition();
-
-      if (distToCake <= 1.25 && state.quest.sofaSolved && !state.quest.cakeCandlesLit) {
-        promptLightCakeCandles();
-      }
-    });
+    };
 
     container.addEventListener("pointerdown", (e) => {
+      // Ignorar clic derecho o secundario
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+
       const ndc = getNormalizedPointer(e.clientX, e.clientY);
       state.pointer.set(ndc.x, ndc.y);
       state.raycaster.setFromCamera(state.pointer, state.camera);
 
       if (state.viewMode === "exterior") {
-        if (state.saturnHitbox) {
-          const saturnHits = state.raycaster.intersectObject(state.saturnHitbox, false);
-          if (saturnHits.length > 0) {
-            handleSaturnClick();
-            return;
-          }
+        if (state.saturnHitbox && state.raycaster.intersectObject(state.saturnHitbox, false).length > 0) {
+          handleSaturnClick();
+          return;
         }
         if (state.snowmanHitboxes.length && state.raycaster.intersectObjects(state.snowmanHitboxes, false).length > 0) {
           handleSnowmanClick();
           return;
         }
-        if (state.doorHitbox) {
-          const doorHits = state.raycaster.intersectObject(state.doorHitbox, false);
-          if (doorHits.length > 0) {
-            handleDoorClick();
-            return;
-          }
+        if (state.doorHitbox && state.raycaster.intersectObject(state.doorHitbox, false).length > 0) {
+          handleDoorClick();
+          return;
         }
       } else if (state.viewMode === "interior") {
+        // 1. Chimenea (siempre prioritaria)
         if (state.fireplaceHitboxes.length && state.raycaster.intersectObjects(state.fireplaceHitboxes, false).length > 0) {
           handleFireplaceClick();
           return;
         }
 
-        // Si la chimenea está apagada, cualquier toque fuera de ella muestra el mensaje de frío
+        // 2. Bloqueo por frío si la chimenea sigue apagada
         if (!state.quest.fireplaceLit) {
           showToast(CONTENT.toasts.coldCabinExitHint);
           return;
         }
 
-        // Encendedor: sin interacción hasta acertar la corona (sofá)
+        // 3. Encendedor (solo activo tras resolver el acertijo de la corona del sofá)
         if (state.lighterHitboxes.length && state.raycaster.intersectObjects(state.lighterHitboxes, false).length > 0) {
           if (!state.quest.sofaSolved) {
             return;
           }
           if (!state.quest.cakeCandlesLit) {
             state.draggingLighter = true;
+            try {
+              container.setPointerCapture(e.pointerId);
+            } catch (_) {}
             showToast(CONTENT.toasts.lighterGrabbed);
             return;
           }
         }
 
+        // 4. Resto de elementos interactivos de la cabaña
         if (state.tvHitboxes.length && state.raycaster.intersectObjects(state.tvHitboxes, false).length > 0) {
           handleTvClick();
           return;
@@ -4459,6 +4649,57 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
 
       spawnConfettiBurst(e.clientX, e.clientY);
     });
+
+    container.addEventListener("pointermove", (e) => {
+      if (!state.draggingLighter || state.viewMode !== "interior") return;
+      if (!state.lighterGroup || !state.cakeGroup) return;
+
+      // Acotar el puntero dentro de un margen seguro de pantalla [-0.88, 0.88]
+      const rawNdc = getNormalizedPointer(e.clientX, e.clientY);
+      const clampedX = THREE.MathUtils.clamp(rawNdc.x, -0.88, 0.88);
+      const clampedY = THREE.MathUtils.clamp(rawNdc.y, -0.85, 0.85);
+
+      state.pointer.set(clampedX, clampedY);
+      state.raycaster.setFromCamera(state.pointer, state.camera);
+
+      const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55);
+      const floorPt = new THREE.Vector3();
+      if (!state.raycaster.ray.intersectPlane(dragPlane, floorPt)) return;
+
+      state.lighterGroup.position.set(
+        THREE.MathUtils.clamp(floorPt.x, -3.8, 3.4),
+        0.55,
+        THREE.MathUtils.clamp(floorPt.z, -5.2, 0.6)
+      );
+
+      const cakeX = state.cakeGroup.position.x;
+      const cakeZ = state.cakeGroup.position.z;
+      const distToCake = Math.hypot(
+        state.lighterGroup.position.x - cakeX,
+        state.lighterGroup.position.z - cakeZ
+      );
+
+      // Si llega hasta las velas mientras arrastra, abre el modal para encenderlas
+      if (distToCake < 0.55 && state.quest.sofaSolved && !state.quest.cakeCandlesLit) {
+        state.draggingLighter = false;
+        releasePointerCaptureSafe(e.pointerId);
+        resetLighterPosition();
+        promptLightCakeCandles();
+      }
+    });
+
+    const handleLighterDrop = (e) => {
+      if (!state.draggingLighter) return;
+      state.draggingLighter = false;
+      releasePointerCaptureSafe(e.pointerId);
+
+      // Si lo suelta antes de llegar a las velas, se esconde en otro sitio y avisa
+      hideLighterInNewSpot();
+      showToast(CONTENT.toasts.lighterHidAgain);
+    };
+
+    container.addEventListener("pointerup", handleLighterDrop);
+    container.addEventListener("pointercancel", handleLighterDrop);
 
     animateThree();
   };
