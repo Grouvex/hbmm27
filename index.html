@@ -605,13 +605,14 @@
         50% { background-position: 100% 50%; filter: brightness(1.18); }
         100% { background-position: 0% 50%; filter: brightness(0.92); }
       }
-      #${CONTAINER_ID} {
+	  #${CONTAINER_ID} {
         position: fixed;
         inset: 0;
         width: 100vw;
         height: 100dvh;
         z-index: 0;
         pointer-events: auto;
+        cursor: default;
         touch-action: none;
         user-select: none;
         -webkit-user-select: none;
@@ -4249,50 +4250,18 @@
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("orientationchange", () => setTimeout(onResize, 120), { passive: true });
 
-    container.addEventListener("pointermove", (e) => {
+	container.addEventListener("pointermove", (e) => {
       if (state.draggingLighter && state.viewMode === "interior" && state.lighterGroup) {
         const floorPt = projectPointerToFloor(e.clientX, e.clientY, 0.02);
         if (floorPt) {
           state.lighterGroup.position.set(floorPt.x, 0.45, floorPt.z);
-          document.body.style.cursor = "grabbing";
         }
-        return;
-      }
-
-      if (e.pointerType === "touch") return;
-      const ndc = getNormalizedPointer(e.clientX, e.clientY);
-      state.pointer.set(ndc.x, ndc.y);
-      state.raycaster.setFromCamera(state.pointer, state.camera);
-
-      if (state.viewMode === "exterior") {
-        const targets = [];
-        if (state.doorHitbox) targets.push(state.doorHitbox);
-        if (state.saturnHitbox) targets.push(state.saturnHitbox);
-        if (state.snowmanHitboxes.length) targets.push(...state.snowmanHitboxes);
-        const hits = targets.length ? state.raycaster.intersectObjects(targets, false) : [];
-        document.body.style.cursor = hits.length > 0 ? "pointer" : "default";
-      } else if (state.viewMode === "interior") {
-        if (!state.quest.fireplaceLit) {
-          document.body.style.cursor = "pointer";
-          return;
-        }
-        const targets = [
-          ...state.fireplaceHitboxes,
-          ...state.tvHitboxes,
-          ...state.turntableHitboxes,
-          ...state.sofaHitboxes,
-          ...state.cakeHitboxes,
-          ...(state.quest.sofaSolved && !state.quest.cakeCandlesLit ? state.lighterHitboxes : [])
-        ];
-        const hits = targets.length ? state.raycaster.intersectObjects(targets, false) : [];
-        document.body.style.cursor = hits.length > 0 ? "pointer" : "default";
       }
     }, { passive: true });
 
     container.addEventListener("pointerup", (e) => {
       if (!state.draggingLighter) return;
       state.draggingLighter = false;
-      document.body.style.cursor = "default";
 
       const floorPt = projectPointerToFloor(e.clientX, e.clientY, 0.02);
       const cakeX = state.cakeGroup ? state.cakeGroup.position.x : 0.45;
@@ -4349,7 +4318,6 @@
           }
           if (!state.quest.cakeCandlesLit) {
             state.draggingLighter = true;
-            document.body.style.cursor = "grabbing";
             showToast(CONTENT.toasts.lighterGrabbed);
             return;
           }
