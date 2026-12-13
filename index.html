@@ -1880,34 +1880,138 @@
     return group;
   };
 
+const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 128;
+    const ctx = c.getContext("2d");
+
+    ctx.clearRect(0, 0, 512, 128);
+
+    // Degradado longitudinal desde la cabeza (derecha, x=512) hacia la punta de la cola (izquierda, x=0)
+    const longGrad = ctx.createLinearGradient(512, 64, 0, 64);
+    longGrad.addColorStop(0.0, `rgba(${innerRgb}, 0.95)`);
+    longGrad.addColorStop(0.18, `rgba(${innerRgb}, 0.65)`);
+    longGrad.addColorStop(0.55, `rgba(${outerRgb}, 0.25)`);
+    longGrad.addColorStop(1.0, `rgba(${outerRgb}, 0.0)`);
+
+    // Dibujar estela con bordes suaves
+    ctx.fillStyle = longGrad;
+    ctx.beginPath();
+    ctx.moveTo(512, 54);
+    ctx.quadraticCurveTo(260, 26, 0, 4);
+    ctx.lineTo(0, 124);
+    ctx.quadraticCurveTo(260, 102, 512, 74);
+    ctx.closePath();
+    ctx.fill();
+
+    // Núcleo central más intenso en la estela
+    const coreGrad = ctx.createLinearGradient(512, 64, 140, 64);
+    coreGrad.addColorStop(0.0, "rgba(255, 255, 255, 0.9)");
+    coreGrad.addColorStop(0.4, `rgba(${innerRgb}, 0.35)`);
+    coreGrad.addColorStop(1.0, `rgba(${innerRgb}, 0.0)`);
+
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.moveTo(512, 60);
+    ctx.lineTo(140, 50);
+    ctx.lineTo(140, 78);
+    ctx.lineTo(512, 68);
+    ctx.closePath();
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const createCometComaTexture = (THREE, rgb) => {
+    const c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext("2d");
+
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
+    grad.addColorStop(0.22, "rgba(255, 255, 255, 0.85)");
+    grad.addColorStop(0.5, `rgba(${rgb}, 0.42)`);
+    grad.addColorStop(1.0, `rgba(${rgb}, 0.0)`);
+
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
   const createComet = (THREE, scale = 1, colorHex = 0x7dd3fc) => {
     const group = new THREE.Group();
+    const isWarm = colorHex === 0xfef08a;
+    const ionRgb = isWarm ? "254, 240, 138" : "125, 211, 252";
+    const dustRgb = isWarm ? "251, 146, 60" : "186, 230, 253";
 
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.18 * scale, 14, 14),
+    const comaTex = createCometComaTexture(THREE, ionRgb);
+    const ionTailTex = createCometTailTexture(THREE, ionRgb, "56, 189, 248");
+    const dustTailTex = createCometTailTexture(THREE, dustRgb, "253, 224, 71");
+
+    // 1. Cabeza / Núcleo incandescente (en el origen [0,0,0], siempre al frente)
+    const nucleus = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14 * scale, 16, 16),
       new THREE.MeshBasicMaterial({ color: 0xffffff })
     );
-    group.add(head);
+    group.add(nucleus);
 
-    const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(0.42 * scale, 14, 14),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35 })
+    // 2. Coma atmosférica (Sprite que siempre mira a cámara sin bordes duros)
+    const comaSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: comaTex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      })
     );
-    group.add(halo);
+    comaSprite.scale.set(1.45 * scale, 1.45 * scale, 1);
+    group.add(comaSprite);
 
-    const tailGeo = new THREE.ConeGeometry(0.36 * scale, 5.2 * scale, 12, 1, true);
-    tailGeo.translate(0, -2.6 * scale, 0);
-    tailGeo.rotateZ(Math.PI / 2);
-    const tailMat = new THREE.MeshBasicMaterial({
-      color: colorHex,
+    // 3. Cola de iones (larga y recta hacia -X, detrás de la cabeza)
+    const tailLen = 9.5 * scale;
+    const tailWidth = 1.35 * scale;
+    const ionGeo = new THREE.PlaneGeometry(tailLen, tailWidth);
+    ionGeo.translate(-tailLen / 2, 0, 0); // La cabeza queda en X=0, la cola se extiende hacia -X
+
+    const ionMat = new THREE.MeshBasicMaterial({
+      map: ionTailTex,
       transparent: true,
-      opacity: 0.42,
-      side: THREE.DoubleSide,
-      depthWrite: false
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
     });
-    const tail = new THREE.Mesh(tailGeo, tailMat);
-    tail.position.x = -0.1 * scale;
-    group.add(tail);
+
+    const ionPlaneA = new THREE.Mesh(ionGeo, ionMat);
+    const ionPlaneB = new THREE.Mesh(ionGeo, ionMat);
+    ionPlaneB.rotation.x = Math.PI / 2; // Cruz volumétrica 3D para que se vea desde cualquier ángulo
+    group.add(ionPlaneA, ionPlaneB);
+
+    // 4. Cola de polvo (un poco más corta, abierta y ligeramente inclinada)
+    const dustLen = 6.2 * scale;
+    const dustWidth = 1.75 * scale;
+    const dustGeo = new THREE.PlaneGeometry(dustLen, dustWidth);
+    dustGeo.translate(-dustLen / 2, 0, 0);
+
+    const dustMat = new THREE.MeshBasicMaterial({
+      map: dustTailTex,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+
+    const dustPlane = new THREE.Mesh(dustGeo, dustMat);
+    dustPlane.rotation.z = 0.08; // Ligera curvatura/apertura respecto a la cola de iones
+    group.add(dustPlane);
 
     return group;
   };
@@ -4014,16 +4118,28 @@
           pl.rotation.y += (pl.userData.rotSpeed || 0.25) * dt;
         });
 
-        state.comets.forEach((c) => {
+		state.comets.forEach((c) => {
           const u = c.userData;
           const progress = ((elapsed * u.speed) + u.phase) % 1;
           const x = u.startX + (u.endX - u.startX) * progress;
           const y = u.startY + (u.endY - u.startY) * progress;
           const z = u.startZ + (u.endZ - u.startZ) * progress;
           c.position.set(x, y, z);
-          const angle = Math.atan2(u.endY - u.startY, u.endX - u.startX);
-          c.rotation.z = angle;
-          c.visible = progress > 0.04 && progress < 0.96;
+
+          // Vector dirección real en 3D (hacia dónde cae el cometa)
+          const dir = new state.THREE.Vector3(
+            u.endX - u.startX,
+            u.endY - u.startY,
+            u.endZ - u.startZ
+          ).normalize();
+
+          // Alinear el eje +X del cometa (donde está la cabeza) con la dirección de caída
+          c.quaternion.setFromUnitVectors(new state.THREE.Vector3(1, 0, 0), dir);
+
+          // Aparición y desvanecimiento suave en los extremos del cielo
+          const fade = Math.sin(progress * Math.PI);
+          c.visible = progress > 0.01 && progress < 0.99;
+          c.scale.setScalar(0.75 + fade * 0.35);
         });
 
         if (state.auroraMesh) {
