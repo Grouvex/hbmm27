@@ -229,6 +229,12 @@
     hrObserver: null,
     pollTimer: null,
     listenersBound: false,
+    perf: {
+      frames: 0,
+      accumTime: 0,
+      calibrated: false,
+      currentDpr: 1
+    },
     quest: {
       saturnSolved: false,
       snowmanSolved: false,
@@ -269,6 +275,8 @@
     snowSystem: null,
     smokeParticles: [],
     confettiParticles: [],
+    confettiSharedGeo: null,
+    confettiSharedMats: [],
     starsMaterial: null,
     planets: [],
     saturnHitbox: null,
@@ -302,6 +310,14 @@
     cakeCandleLight: null,
     raycaster: null,
     pointer: null,
+    scratch: {
+      vecA: null,
+      vecB: null,
+      vecC: null,
+      quat: null,
+      xAxis: null,
+      dragPlane: null
+    },
     rafId: null,
     clock: null
   };
@@ -310,6 +326,13 @@
 
   const canRunAnimation = () =>
     Boolean(state.theme.animated) && state.motionEnabled && state.pageVisible;
+
+  const isLowPowerDevice = () => {
+    const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    const narrow = (window.innerWidth || 1024) <= 900;
+    const lowCores = navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4;
+    return Boolean(coarse || narrow || lowCores);
+  };
 
   const computeIsOpen = () => {
     if (typeof state.doorUnlockedOverride === "boolean") {
@@ -377,16 +400,20 @@
   const syncFireplaceVisuals = () => {
     const lit = state.quest.fireplaceLit;
     if (state.fireLight) {
-      state.fireLight.intensity = lit ? 5.2 : 0;
+      state.fireLight.intensity = lit ? 5.4 : 0;
     }
-    state.fireFlames.forEach((f) => {
-      f.visible = lit;
-    });
-    state.fireSparks.forEach((sp) => {
-      sp.visible = lit;
-    });
+    for (let i = 0; i < state.fireFlames.length; i++) {
+      state.fireFlames[i].visible = lit;
+    }
+    for (let i = 0; i < state.fireSparks.length; i++) {
+      state.fireSparks[i].visible = lit;
+    }
     if (state.embersMesh && state.embersMesh.material) {
-      state.embersMesh.material.color.setHex(lit ? 0xff4500 : 0x26211d);
+      state.embersMesh.material.color.setHex(lit ? 0xff4d00 : 0x26211d);
+      if (state.embersMesh.material.emissive) {
+        state.embersMesh.material.emissive.setHex(lit ? 0xd93800 : 0x000000);
+        state.embersMesh.material.emissiveIntensity = lit ? 0.9 : 0;
+      }
     }
   };
 
@@ -395,21 +422,22 @@
     if (state.sofaGlowLight) {
       state.sofaGlowLight.intensity = shining ? 3.8 : 0;
     }
-    state.sofaAccentMeshes.forEach((mesh) => {
+    for (let i = 0; i < state.sofaAccentMeshes.length; i++) {
+      const mesh = state.sofaAccentMeshes[i];
       if (mesh && mesh.material) {
         mesh.material.emissive?.setHex(shining ? 0xffb703 : 0x000000);
         mesh.material.emissiveIntensity = shining ? 0.65 : 0;
       }
-    });
+    }
   };
 
   const syncCakeCandlesVisuals = () => {
     const lit = state.quest.cakeCandlesLit;
-    state.cakeCandleFlames.forEach((fl) => {
-      fl.visible = lit;
-    });
+    for (let i = 0; i < state.cakeCandleFlames.length; i++) {
+      state.cakeCandleFlames[i].visible = lit;
+    }
     if (state.cakeCandleLight) {
-      state.cakeCandleLight.intensity = lit ? 2.4 : 0;
+      state.cakeCandleLight.intensity = lit ? 2.5 : 0;
     }
   };
 
@@ -421,7 +449,7 @@
       state.snowmanSnowflakeMat.emissiveIntensity = solved ? 0.85 : 0.25;
     }
   };
-  
+
   const LIGHTER_HIDING_SPOTS = [
     // --- En el suelo y la alfombra ---
     { x: -1.45, y: 0.02, z: -1.65, rotY: 0.65 },   // Alfombra izquierda (delante del sofá)
@@ -452,11 +480,11 @@
     );
     const chosen = candidates[Math.floor(Math.random() * candidates.length)] || LIGHTER_HIDING_SPOTS[0];
 
-    state.lighterHomePos = new state.THREE.Vector3(chosen.x, chosen.y, chosen.z);
+    state.lighterHomePos.set(chosen.x, chosen.y, chosen.z);
     state.lighterGroup.position.copy(state.lighterHomePos);
     state.lighterGroup.rotation.y = chosen.rotY;
   };
-	
+
   const resetLighterPosition = () => {
     state.draggingLighter = false;
     if (state.lighterGroup && state.lighterHomePos) {
@@ -510,9 +538,9 @@
     if (state.winGlassMat) {
       state.winGlassMat.color.setHex(open ? 0xffd57e : 0x243b61);
     }
-    state.porchLanternLights.forEach((l) => {
-      l.intensity = open ? 1.65 : 0.75;
-    });
+    for (let i = 0; i < state.porchLanternLights.length; i++) {
+      state.porchLanternLights[i].intensity = open ? 1.65 : 0.75;
+    }
 
     if (changed && open && state.viewMode === "exterior") {
       showToast(CONTENT.toasts.newlyOpen);
@@ -602,8 +630,10 @@
     if (!state.camera || !state.THREE) return;
     state.cameraFocus.active = true;
     state.cameraFocus.progress = 0;
-    state.cameraFocus.pos = new state.THREE.Vector3(posVec.x, posVec.y, posVec.z);
-    state.cameraFocus.lookAt = new state.THREE.Vector3(lookVec.x, lookVec.y, lookVec.z);
+    if (!state.cameraFocus.pos) state.cameraFocus.pos = new state.THREE.Vector3();
+    if (!state.cameraFocus.lookAt) state.cameraFocus.lookAt = new state.THREE.Vector3();
+    state.cameraFocus.pos.set(posVec.x, posVec.y, posVec.z);
+    state.cameraFocus.lookAt.set(lookVec.x, lookVec.y, lookVec.z);
   };
 
   const returnCameraToStart = () => {
@@ -667,12 +697,13 @@
         pointer-events: none;
         z-index: 9998;
         transition: opacity 90ms linear;
+        will-change: opacity;
       }
       #${TOAST_ID} {
         position: fixed;
         top: max(16px, env(safe-area-inset-top, 16px));
         left: 50%;
-        transform: translate(-50%, -16px);
+        transform: translate3d(-50%, -16px, 0);
         z-index: 10000;
         width: max-content;
         max-width: calc(100vw - 28px);
@@ -680,9 +711,7 @@
         text-align: center;
         padding: 10px 16px;
         border-radius: 20px;
-        background: rgba(10, 18, 34, 0.9);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        background: rgba(10, 18, 34, 0.94);
         border: 1px solid rgba(155, 208, 255, 0.45);
         color: #eef7ff;
         font-family: system-ui, -apple-system, sans-serif;
@@ -693,11 +722,12 @@
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
         opacity: 0;
         pointer-events: none;
-        transition: opacity 240ms ease, transform 240ms ease;
+        transition: opacity 220ms ease, transform 220ms ease;
+        will-change: opacity, transform;
       }
       #${TOAST_ID}.is-visible {
         opacity: 1;
-        transform: translate(-50%, 0);
+        transform: translate3d(-50%, 0, 0);
       }
       #${QUIZ_MODAL_ID} {
         position: fixed;
@@ -707,9 +737,7 @@
         align-items: center;
         justify-content: center;
         padding: 16px;
-        background: rgba(3, 7, 18, 0.72);
-        backdrop-filter: blur(6px);
-        -webkit-backdrop-filter: blur(6px);
+        background: rgba(3, 7, 18, 0.78);
         font-family: system-ui, -apple-system, sans-serif;
       }
       #${QUIZ_MODAL_ID}.is-open {
@@ -723,7 +751,7 @@
         border-radius: 20px;
         padding: 20px;
         box-sizing: border-box;
-        background: rgba(12, 20, 38, 0.96);
+        background: rgba(12, 20, 38, 0.98);
         border: 1px solid rgba(155, 208, 255, 0.42);
         color: #f1f5f9;
         box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
@@ -825,9 +853,7 @@
         justify-content: center;
         border-radius: 999px;
         border: 1px solid color-mix(in srgb, var(--seasonal-accent) 75%, transparent);
-        background: rgba(14, 17, 26, 0.82);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        background: rgba(14, 17, 26, 0.88);
         color: var(--seasonal-accent);
         cursor: pointer;
         touch-action: manipulation;
@@ -857,7 +883,7 @@
       @media (hover: hover) {
         #${BTN_ID}:hover, #${BACK_BTN_ID}:hover {
           transform: translateY(-1px) scale(1.04);
-          background: rgba(24, 29, 44, 0.92);
+          background: rgba(24, 29, 44, 0.94);
         }
       }
       #${BTN_ID}:active, #${BACK_BTN_ID}:active {
@@ -1124,17 +1150,49 @@
   };
 
   // ============================================
-  // Texturas procedimentales mejoradas (fuego, montañas, materiales)
+  // Motor de Texturas PBR Procedimentales (Color + BumpMap + EnvMap)
   // ============================================
+  const configureTex = (THREE, canvas, { repeatX = 1, repeatY = 1, repeat = false, isSRGB = true } = {}) => {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.generateMipmaps = repeat;
+    tex.minFilter = repeat ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 4;
+    if (repeat) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+    }
+    return tex;
+  };
+
+  const createNightEnvMap = (THREE) => {
+    const c = document.createElement("canvas");
+    c.width = 128;
+    c.height = 64;
+    const ctx = c.getContext("2d");
+    const grad = ctx.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0.0, "#0b1938");
+    grad.addColorStop(0.45, "#60a5fa");
+    grad.addColorStop(0.55, "#fde68a");
+    grad.addColorStop(1.0, "#1e293b");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 64);
+    const tex = configureTex(THREE, c, { isSRGB: true });
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    return tex;
+  };
+
   const createFlameTexture = (THREE) => {
     const c = document.createElement("canvas");
-    c.width = 256;
-    c.height = 512;
+    c.width = 192;
+    c.height = 384;
     const ctx = c.getContext("2d");
 
-    ctx.clearRect(0, 0, 256, 512);
+    ctx.clearRect(0, 0, 192, 384);
 
-    const grad = ctx.createRadialGradient(128, 360, 12, 128, 280, 210);
+    const grad = ctx.createRadialGradient(96, 270, 9, 96, 210, 158);
     grad.addColorStop(0.0, "rgba(255, 255, 240, 1)");
     grad.addColorStop(0.26, "rgba(255, 218, 75, 0.96)");
     grad.addColorStop(0.6, "rgba(255, 92, 14, 0.86)");
@@ -1142,12 +1200,12 @@
     grad.addColorStop(1.0, "rgba(185, 28, 28, 0)");
 
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 512);
+    ctx.fillRect(0, 0, 192, 384);
 
-    for (let i = 0; i < 64; i++) {
-      const lx = 44 + Math.random() * 168;
-      const ly = 110 + Math.random() * 320;
-      const lr = 12 + Math.random() * 42;
+    for (let i = 0; i < 48; i++) {
+      const lx = 33 + Math.random() * 126;
+      const ly = 82 + Math.random() * 240;
+      const lr = 9 + Math.random() * 32;
       const lg = ctx.createRadialGradient(lx, ly, 2, lx, ly, lr);
       lg.addColorStop(0, "rgba(255, 246, 175, 0.62)");
       lg.addColorStop(0.55, "rgba(255, 115, 20, 0.28)");
@@ -1158,29 +1216,27 @@
       ctx.fill();
     }
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return configureTex(THREE, c);
   };
 
   const createHighResWindowMountainTexture = (THREE) => {
     const c = document.createElement("canvas");
-    c.width = 1024;
-    c.height = 768;
+    c.width = 768;
+    c.height = 576;
     const ctx = c.getContext("2d");
 
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, 768);
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, 576);
     skyGrad.addColorStop(0.0, "#050d24");
     skyGrad.addColorStop(0.42, "#10254c");
     skyGrad.addColorStop(0.72, "#1e4273");
     skyGrad.addColorStop(1.0, "#2f5d8c");
     ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, 1024, 768);
+    ctx.fillRect(0, 0, 768, 576);
 
-    for (let i = 0; i < 200; i++) {
-      const sx = Math.random() * 1024;
-      const sy = Math.random() * 390;
-      const sr = 0.7 + Math.random() * 2.2;
+    for (let i = 0; i < 160; i++) {
+      const sx = Math.random() * 768;
+      const sy = Math.random() * 290;
+      const sr = 0.6 + Math.random() * 1.8;
       ctx.fillStyle = i % 5 === 0 ? "#fef08a" : "#e0f2fe";
       ctx.globalAlpha = 0.45 + Math.random() * 0.55;
       ctx.beginPath();
@@ -1189,19 +1245,19 @@
     }
     ctx.globalAlpha = 1;
 
-    const moonX = 760;
-    const moonY = 175;
-    const halo = ctx.createRadialGradient(moonX, moonY, 20, moonX, moonY, 130);
+    const moonX = 570;
+    const moonY = 132;
+    const halo = ctx.createRadialGradient(moonX, moonY, 15, moonX, moonY, 98);
     halo.addColorStop(0, "rgba(254, 249, 195, 0.58)");
     halo.addColorStop(1, "rgba(254, 240, 138, 0)");
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(moonX, moonY, 130, 0, Math.PI * 2);
+    ctx.arc(moonX, moonY, 98, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = "#fef9c3";
     ctx.beginPath();
-    ctx.arc(moonX, moonY, 44, 0, Math.PI * 2);
+    ctx.arc(moonX, moonY, 33, 0, Math.PI * 2);
     ctx.fill();
 
     const drawMountainRange = (ridgePts, baseY, darkColor, lightColor, snowColor) => {
@@ -1211,11 +1267,11 @@
       for (let i = 1; i < ridgePts.length; i++) {
         ctx.lineTo(ridgePts[i][0], ridgePts[i][1]);
       }
-      ctx.lineTo(1024, baseY);
+      ctx.lineTo(768, baseY);
       ctx.lineTo(0, baseY);
       ctx.closePath();
 
-      const mGrad = ctx.createLinearGradient(0, 180, 0, baseY);
+      const mGrad = ctx.createLinearGradient(0, 135, 0, baseY);
       mGrad.addColorStop(0, lightColor);
       mGrad.addColorStop(1, darkColor);
       ctx.fillStyle = mGrad;
@@ -1224,22 +1280,22 @@
 
       for (let i = 1; i < ridgePts.length - 1; i++) {
         const [px, py] = ridgePts[i];
-        if (py < 420) {
+        if (py < 315) {
           ctx.fillStyle = snowColor;
           ctx.beginPath();
           ctx.moveTo(px, py);
-          ctx.lineTo(px - 58, py + 95);
-          ctx.lineTo(px - 16, py + 78);
-          ctx.lineTo(px + 22, py + 102);
-          ctx.lineTo(px + 64, py + 84);
+          ctx.lineTo(px - 44, py + 72);
+          ctx.lineTo(px - 12, py + 58);
+          ctx.lineTo(px + 16, py + 76);
+          ctx.lineTo(px + 48, py + 63);
           ctx.closePath();
           ctx.fill();
         }
         ctx.strokeStyle = "rgba(9, 18, 38, 0.35)";
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.moveTo(px, py);
-        ctx.lineTo(px + 38, baseY);
+        ctx.lineTo(px + 28, baseY);
         ctx.stroke();
       }
       ctx.restore();
@@ -1247,16 +1303,10 @@
 
     drawMountainRange(
       [
-        [0, 440],
-        [120, 320],
-        [240, 385],
-        [390, 250],
-        [540, 355],
-        [690, 235],
-        [850, 340],
-        [1024, 275]
+        [0, 330], [90, 240], [180, 288], [292, 188],
+        [405, 266], [518, 176], [638, 255], [768, 206]
       ],
-      620,
+      465,
       "#172f54",
       "#2b4f82",
       "rgba(224, 242, 254, 0.82)"
@@ -1264,33 +1314,27 @@
 
     drawMountainRange(
       [
-        [0, 505],
-        [165, 365],
-        [310, 445],
-        [475, 305],
-        [635, 420],
-        [815, 290],
-        [960, 395],
-        [1024, 355]
+        [0, 378], [124, 274], [232, 334], [356, 228],
+        [476, 315], [612, 218], [720, 296], [768, 266]
       ],
-      670,
+      502,
       "#11223d",
       "#233f69",
       "rgba(240, 249, 255, 0.92)"
     );
 
-    const snowGrad = ctx.createLinearGradient(0, 540, 0, 768);
+    const snowGrad = ctx.createLinearGradient(0, 405, 0, 576);
     snowGrad.addColorStop(0, "#dbeafe");
     snowGrad.addColorStop(1, "#eff6ff");
     ctx.fillStyle = snowGrad;
-    ctx.fillRect(0, 545, 1024, 223);
+    ctx.fillRect(0, 408, 768, 168);
 
     const drawPine = (x, y, s) => {
       ctx.fillStyle = "#0b2236";
       for (let t = 0; t < 3; t++) {
-        const ty = y - t * 22 * s;
-        const w = (34 - t * 7) * s;
-        const h = 42 * s;
+        const ty = y - t * 16.5 * s;
+        const w = (25.5 - t * 5.2) * s;
+        const h = 31.5 * s;
         ctx.beginPath();
         ctx.moveTo(x, ty - h);
         ctx.lineTo(x - w, ty);
@@ -1300,346 +1344,446 @@
       }
     };
 
-    for (let px = 45; px < 980; px += 78) {
-      const py = 585 + Math.sin(px * 0.02) * 18;
+    for (let px = 34; px < 735; px += 58) {
+      const py = 438 + Math.sin(px * 0.025) * 14;
       const sc = 0.85 + ((px * 13) % 7) * 0.08;
       drawPine(px, py, sc);
     }
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
-    return tex;
+    return configureTex(THREE, c);
   };
 
   const createProceduralTextures = (THREE) => {
-    const addMicroGrain = (ctx, w, h, count = 1800, lightAlpha = 0.07, darkAlpha = 0.1) => {
+    const addMicroGrain = (ctx, w, h, count = 1100, lightAlpha = 0.07, darkAlpha = 0.1) => {
       for (let i = 0; i < count; i++) {
         const x = Math.random() * w;
         const y = Math.random() * h;
-        const sz = 1 + Math.random() * 2;
-        ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${lightAlpha})` : `rgba(8,12,20,${darkAlpha})`;
+        const sz = 1 + Math.random() * 1.8;
+        ctx.fillStyle = i % 2 === 0 ? `rgba(255,255,255,${lightAlpha})` : `rgba(8,12,20,${darkAlpha})`;
         ctx.fillRect(x, y, sz, sz);
       }
     };
 
-    const makeWoodTexture = (baseHex, grainHex, knotHex, plankLines = 6, repeatX = 1, repeatY = 1) => {
+    // Madera PBR (Mapa de color + Mapa de relieve real en escala de grises)
+    const makeWoodPair = (baseHex, grainHex, knotHex, plankLines = 6, repeatX = 1, repeatY = 1) => {
       const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
+      const b = document.createElement("canvas");
+      c.width = b.width = 384;
+      c.height = b.height = 384;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
       ctx.fillStyle = baseHex;
-      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillRect(0, 0, 384, 384);
+      bCtx.fillStyle = "#808080";
+      bCtx.fillRect(0, 0, 384, 384);
 
-      for (let i = 0; i < 520; i++) {
-        const y = Math.random() * 512;
-        const h = 0.7 + Math.random() * 2.8;
+      for (let i = 0; i < 340; i++) {
+        const y = Math.random() * 384;
+        const h = 0.7 + Math.random() * 2.2;
+        const alpha = 0.05 + Math.random() * 0.14;
+        const cy1 = y + (Math.random() - 0.5) * 16;
+        const cy2 = y + (Math.random() - 0.5) * 16;
+
         ctx.fillStyle = grainHex;
-        ctx.globalAlpha = 0.05 + Math.random() * 0.15;
+        ctx.globalAlpha = alpha;
         ctx.beginPath();
         ctx.moveTo(0, y);
-        ctx.bezierCurveTo(160, y + (Math.random() - 0.5) * 20, 350, y + (Math.random() - 0.5) * 20, 512, y);
-        ctx.lineTo(512, y + h);
+        ctx.bezierCurveTo(120, cy1, 260, cy2, 384, y);
+        ctx.lineTo(384, y + h);
         ctx.lineTo(0, y + h);
         ctx.closePath();
         ctx.fill();
+
+        bCtx.fillStyle = i % 2 === 0 ? "#9e9e9e" : "#626262";
+        bCtx.globalAlpha = alpha * 1.45;
+        bCtx.beginPath();
+        bCtx.moveTo(0, y);
+        bCtx.bezierCurveTo(120, cy1, 260, cy2, 384, y);
+        bCtx.lineTo(384, y + h);
+        bCtx.lineTo(0, y + h);
+        bCtx.closePath();
+        bCtx.fill();
       }
 
-      for (let k = 0; k < 6; k++) {
-        const kx = 50 + Math.random() * 412;
-        const ky = 45 + Math.random() * 422;
+      for (let k = 0; k < 5; k++) {
+        const kx = 36 + Math.random() * 310;
+        const ky = 36 + Math.random() * 310;
+        const rot = (Math.random() - 0.5) * 0.28;
         ctx.strokeStyle = knotHex;
         ctx.globalAlpha = 0.24;
-        for (let r = 4; r <= 24; r += 3.5) {
-          ctx.lineWidth = 1.4;
+        bCtx.strokeStyle = "#484848";
+        bCtx.globalAlpha = 0.35;
+        for (let r = 3; r <= 18; r += 3) {
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
-          ctx.ellipse(kx, ky, r * 1.7, r * 0.62, (Math.random() - 0.5) * 0.28, 0, Math.PI * 2);
+          ctx.ellipse(kx, ky, r * 1.7, r * 0.62, rot, 0, Math.PI * 2);
           ctx.stroke();
+
+          bCtx.lineWidth = 1.5;
+          bCtx.beginPath();
+          bCtx.ellipse(kx, ky, r * 1.7, r * 0.62, rot, 0, Math.PI * 2);
+          bCtx.stroke();
         }
       }
 
-      ctx.globalAlpha = 0.62;
-      const step = 512 / plankLines;
+      ctx.globalAlpha = 0.65;
+      bCtx.globalAlpha = 1;
+      const step = 384 / plankLines;
       for (let p = 1; p < plankLines; p++) {
         const py = Math.round(p * step);
         ctx.fillStyle = "#120804";
-        ctx.fillRect(0, py - 2, 512, 3);
+        ctx.fillRect(0, py - 2, 384, 3);
         ctx.fillStyle = "rgba(255, 224, 188, 0.16)";
-        ctx.fillRect(0, py + 1, 512, 2);
+        ctx.fillRect(0, py + 1, 384, 2);
+
+        bCtx.fillStyle = "#181818";
+        bCtx.fillRect(0, py - 2, 384, 3);
+        bCtx.fillStyle = "#d4d4d4";
+        bCtx.fillRect(0, py + 1, 384, 2);
       }
       ctx.globalAlpha = 1;
-      addMicroGrain(ctx, 512, 512, 1600, 0.06, 0.09);
+      addMicroGrain(ctx, 384, 384, 1100, 0.06, 0.09);
 
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(repeatX, repeatY);
-      tex.anisotropy = 4;
-      return tex;
+      return {
+        map: configureTex(THREE, c, { repeatX, repeatY, repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeatX, repeatY, repeat: true, isSRGB: false })
+      };
     };
 
-    const makeStoneTexture = () => {
+    // Piedra PBR (Color + Relieve alto en los bloques y bajo en las juntas de mortero)
+    const makeStonePair = () => {
       const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
+      const b = document.createElement("canvas");
+      c.width = b.width = 384;
+      c.height = b.height = 384;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
       ctx.fillStyle = "#1b2432";
-      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillRect(0, 0, 384, 384);
+      bCtx.fillStyle = "#202020";
+      bCtx.fillRect(0, 0, 384, 384);
 
-      const rows = 8;
-      const rowH = 512 / rows;
+      const rows = 7;
+      const rowH = 384 / rows;
       const stoneShades = ["#4e5f77", "#5c6f8a", "#415066", "#6c809c", "#3b495c"];
 
       for (let r = 0; r < rows; r++) {
-        let x = (r % 2) * -42;
-        while (x < 512) {
-          const w = 64 + Math.random() * 58;
+        let x = (r % 2) * -34;
+        while (x < 384) {
+          const w = 52 + Math.random() * 46;
           const shade = stoneShades[Math.floor(Math.random() * stoneShades.length)];
+
           ctx.fillStyle = shade;
           ctx.beginPath();
-          if (ctx.roundRect) {
-            ctx.roundRect(x + 3, r * rowH + 3, w - 6, rowH - 6, 10);
-          } else {
-            ctx.rect(x + 3, r * rowH + 3, w - 6, rowH - 6);
-          }
+          if (ctx.roundRect) ctx.roundRect(x + 2.5, r * rowH + 2.5, w - 5, rowH - 5, 8);
+          else ctx.rect(x + 2.5, r * rowH + 2.5, w - 5, rowH - 5);
           ctx.fill();
 
+          const bVal = 155 + Math.floor(Math.random() * 75);
+          bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+          bCtx.beginPath();
+          if (bCtx.roundRect) bCtx.roundRect(x + 2.5, r * rowH + 2.5, w - 5, rowH - 5, 8);
+          else bCtx.rect(x + 2.5, r * rowH + 2.5, w - 5, rowH - 5);
+          bCtx.fill();
+
           const grad = ctx.createLinearGradient(x, r * rowH, x, (r + 1) * rowH);
-          grad.addColorStop(0, "rgba(255,255,255,0.12)");
+          grad.addColorStop(0, "rgba(255,255,255,0.14)");
           grad.addColorStop(0.5, "rgba(255,255,255,0)");
-          grad.addColorStop(1, "rgba(8,12,20,0.22)");
+          grad.addColorStop(1, "rgba(8,12,20,0.24)");
           ctx.fillStyle = grad;
           ctx.fill();
 
-          for (let s = 0; s < 36; s++) {
-            ctx.fillStyle = Math.random() > 0.5 ? "rgba(255,255,255,0.1)" : "rgba(10,15,25,0.2)";
-            ctx.fillRect(
-              x + 6 + Math.random() * Math.max(8, w - 12),
-              r * rowH + 6 + Math.random() * Math.max(8, rowH - 12),
-              2,
-              2
-            );
+          for (let s = 0; s < 24; s++) {
+            const sx = x + 5 + Math.random() * Math.max(6, w - 10);
+            const sy = r * rowH + 5 + Math.random() * Math.max(6, rowH - 10);
+            ctx.fillStyle = s % 2 === 0 ? "rgba(255,255,255,0.1)" : "rgba(10,15,25,0.2)";
+            ctx.fillRect(sx, sy, 2, 2);
+            bCtx.fillStyle = s % 2 === 0 ? "#e2e2e2" : "#555555";
+            bCtx.fillRect(sx, sy, 2, 2);
           }
 
           ctx.strokeStyle = "rgba(255,255,255,0.16)";
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 1.5;
           ctx.stroke();
           x += w;
         }
       }
 
-      addMicroGrain(ctx, 512, 512, 1800, 0.06, 0.1);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(2, 2);
-      tex.anisotropy = 4;
-      return tex;
+      addMicroGrain(ctx, 384, 384, 1200, 0.06, 0.1);
+      return {
+        map: configureTex(THREE, c, { repeatX: 2, repeatY: 2, repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeatX: 2, repeatY: 2, repeat: true, isSRGB: false })
+      };
     };
 
-    const makeFabricTexture = (baseHex, threadHex) => {
+    // Tejido PBR (Entrelazado textil + micro-relieve de trama)
+    const makeFabricPair = (baseHex, threadHex) => {
       const c = document.createElement("canvas");
-      c.width = 256;
-      c.height = 256;
+      const b = document.createElement("canvas");
+      c.width = b.width = 192;
+      c.height = b.height = 192;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
       ctx.fillStyle = baseHex;
-      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillRect(0, 0, 192, 192);
+      bCtx.fillStyle = "#707070";
+      bCtx.fillRect(0, 0, 192, 192);
 
       ctx.fillStyle = threadHex;
-      for (let y = 0; y < 256; y += 3) {
+      bCtx.fillStyle = "#c8c8c8";
+      for (let y = 0; y < 192; y += 3) {
         ctx.globalAlpha = 0.18;
-        ctx.fillRect(0, y, 256, 1);
+        ctx.fillRect(0, y, 192, 1);
+        bCtx.globalAlpha = 0.35;
+        bCtx.fillRect(0, y, 192, 1);
       }
-      for (let x = 0; x < 256; x += 3) {
+      for (let x = 0; x < 192; x += 3) {
         ctx.globalAlpha = 0.15;
-        ctx.fillRect(x, 0, 1, 256);
+        ctx.fillRect(x, 0, 1, 192);
+        bCtx.globalAlpha = 0.35;
+        bCtx.fillRect(x, 0, 1, 192);
       }
       ctx.globalAlpha = 1;
-      addMicroGrain(ctx, 256, 256, 900, 0.08, 0.09);
+      bCtx.globalAlpha = 1;
+      addMicroGrain(ctx, 192, 192, 650, 0.08, 0.09);
 
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(6, 6);
-      tex.anisotropy = 4;
-      return tex;
+      return {
+        map: configureTex(THREE, c, { repeatX: 6, repeatY: 6, repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeatX: 6, repeatY: 6, repeat: true, isSRGB: false })
+      };
     };
 
-    const makeRugTexture = () => {
+    // Alfombra PBR (Anillos tejidos + relieve de flecos y bordado)
+    const makeRugPair = () => {
       const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
+      const b = document.createElement("canvas");
+      c.width = b.width = 384;
+      c.height = b.height = 384;
       const ctx = c.getContext("2d");
-      const cx = 256;
-      const cy = 256;
+      const bCtx = b.getContext("2d");
+      const cx = 192;
+      const cy = 192;
 
       ctx.fillStyle = "#7c2d12";
-      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillRect(0, 0, 384, 384);
+      bCtx.fillStyle = "#686868";
+      bCtx.fillRect(0, 0, 384, 384);
 
       const rings = [
-        { r: 245, color: "#9a3412", w: 18 },
-        { r: 222, color: "#f59e0b", w: 8 },
-        { r: 205, color: "#1e3a5f", w: 20 },
-        { r: 175, color: "#fef3c7", w: 6 },
-        { r: 150, color: "#881337", w: 28 },
-        { r: 95, color: "#d97706", w: 12 },
-        { r: 50, color: "#7c2d12", w: 24 }
+        { r: 184, color: "#9a3412", w: 14 },
+        { r: 166, color: "#f59e0b", w: 6 },
+        { r: 154, color: "#1e3a5f", w: 15 },
+        { r: 131, color: "#fef3c7", w: 5 },
+        { r: 112, color: "#881337", w: 21 },
+        { r: 71, color: "#d97706", w: 9 },
+        { r: 38, color: "#7c2d12", w: 18 }
       ];
 
-      rings.forEach((rg) => {
+      rings.forEach((rg, idx) => {
         ctx.strokeStyle = rg.color;
         ctx.lineWidth = rg.w;
         ctx.beginPath();
         ctx.arc(cx, cy, rg.r, 0, Math.PI * 2);
         ctx.stroke();
+
+        bCtx.strokeStyle = idx % 2 === 0 ? "#b8b8b8" : "#888888";
+        bCtx.lineWidth = rg.w;
+        bCtx.beginPath();
+        bCtx.arc(cx, cy, rg.r, 0, Math.PI * 2);
+        bCtx.stroke();
       });
 
-      addMicroGrain(ctx, 512, 512, 2400, 0.1, 0.12);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.anisotropy = 4;
-      return tex;
+      addMicroGrain(ctx, 384, 384, 1500, 0.1, 0.12);
+      addMicroGrain(bCtx, 384, 384, 1500, 0.18, 0.18);
+
+      return {
+        map: configureTex(THREE, c, { isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { isSRGB: false })
+      };
     };
 
-    const makeSnowTexture = () => {
+    // Nieve PBR (Ondulaciones de viento + cristales brillantes)
+    const makeSnowPair = () => {
       const c = document.createElement("canvas");
-      c.width = 512;
-      c.height = 512;
+      const b = document.createElement("canvas");
+      c.width = b.width = 384;
+      c.height = b.height = 384;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
-      const grad = ctx.createLinearGradient(0, 0, 512, 512);
+      const grad = ctx.createLinearGradient(0, 0, 384, 384);
       grad.addColorStop(0, "#e6f2ff");
       grad.addColorStop(0.5, "#f4f9ff");
       grad.addColorStop(1, "#dbeafe");
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillRect(0, 0, 384, 384);
 
-      for (let w = 0; w < 30; w++) {
-        const y = (w / 30) * 512;
+      bCtx.fillStyle = "#808080";
+      bCtx.fillRect(0, 0, 384, 384);
+
+      for (let w = 0; w < 24; w++) {
+        const y = (w / 24) * 384;
         ctx.strokeStyle = w % 2 === 0 ? "rgba(255,255,255,0.52)" : "rgba(147,197,253,0.25)";
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3.5;
         ctx.beginPath();
         ctx.moveTo(0, y);
-        ctx.bezierCurveTo(170, y + 14, 340, y - 14, 512, y);
+        ctx.bezierCurveTo(128, y + 11, 256, y - 11, 384, y);
         ctx.stroke();
+
+        bCtx.strokeStyle = w % 2 === 0 ? "#a8a8a8" : "#5e5e5e";
+        bCtx.lineWidth = 4;
+        bCtx.beginPath();
+        bCtx.moveTo(0, y);
+        bCtx.bezierCurveTo(128, y + 11, 256, y - 11, 384, y);
+        bCtx.stroke();
       }
 
-      for (let i = 0; i < 2400; i++) {
-        const x = Math.random() * 512;
-        const y = Math.random() * 512;
+      for (let i = 0; i < 1600; i++) {
+        const x = Math.random() * 384;
+        const y = Math.random() * 384;
         ctx.fillStyle = i % 3 === 0 ? "#ffffff" : "#bfdbfe";
         ctx.globalAlpha = 0.28 + Math.random() * 0.42;
         ctx.fillRect(x, y, 2, 2);
+
+        bCtx.fillStyle = i % 2 === 0 ? "#d8d8d8" : "#585858";
+        bCtx.globalAlpha = 0.35;
+        bCtx.fillRect(x, y, 2, 2);
       }
       ctx.globalAlpha = 1;
+      bCtx.globalAlpha = 1;
 
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(16, 16);
-      tex.anisotropy = 4;
-      return tex;
+      return {
+        map: configureTex(THREE, c, { repeatX: 16, repeatY: 16, repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeatX: 16, repeatY: 16, repeat: true, isSRGB: false })
+      };
     };
 
-    const makeCarrotTexture = () => {
+    const makeCarrotPair = () => {
       const c = document.createElement("canvas");
-      c.width = 256;
-      c.height = 256;
+      const b = document.createElement("canvas");
+      c.width = b.width = 192;
+      c.height = b.height = 192;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
-      const grad = ctx.createLinearGradient(0, 0, 256, 256);
+      const grad = ctx.createLinearGradient(0, 0, 192, 192);
       grad.addColorStop(0, "#fb923c");
       grad.addColorStop(0.55, "#ea580c");
       grad.addColorStop(1, "#c2410c");
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillRect(0, 0, 192, 192);
 
-      for (let y = 8; y < 256; y += 12) {
-        ctx.strokeStyle = "rgba(124, 45, 18, 0.35)";
+      bCtx.fillStyle = "#888888";
+      bCtx.fillRect(0, 0, 192, 192);
+
+      for (let y = 6; y < 192; y += 10) {
+        const dy = (Math.random() - 0.5) * 5;
+        ctx.strokeStyle = "rgba(124, 45, 18, 0.38)";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(0, y);
-        ctx.quadraticCurveTo(128, y + (Math.random() - 0.5) * 6, 256, y);
+        ctx.quadraticCurveTo(96, y + dy, 192, y);
         ctx.stroke();
+
+        bCtx.strokeStyle = "#323232";
+        bCtx.lineWidth = 2.5;
+        bCtx.beginPath();
+        bCtx.moveTo(0, y);
+        bCtx.quadraticCurveTo(96, y + dy, 192, y);
+        bCtx.stroke();
       }
 
-      addMicroGrain(ctx, 256, 256, 700, 0.08, 0.12);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      return tex;
+      addMicroGrain(ctx, 192, 192, 500, 0.08, 0.12);
+      return {
+        map: configureTex(THREE, c, { repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeat: true, isSRGB: false })
+      };
     };
 
-    const makeBrushedMetalTexture = () => {
+    const makeBrushedMetalPair = () => {
       const c = document.createElement("canvas");
-      c.width = 256;
-      c.height = 256;
+      const b = document.createElement("canvas");
+      c.width = b.width = 192;
+      c.height = b.height = 192;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
       ctx.fillStyle = "#334155";
-      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillRect(0, 0, 192, 192);
+      bCtx.fillStyle = "#808080";
+      bCtx.fillRect(0, 0, 192, 192);
 
-      for (let y = 0; y < 256; y += 2) {
-        ctx.fillStyle = y % 4 === 0 ? "rgba(226, 232, 240, 0.14)" : "rgba(15, 23, 42, 0.18)";
-        ctx.fillRect(0, y, 256, 1);
+      for (let y = 0; y < 192; y += 2) {
+        ctx.fillStyle = y % 4 === 0 ? "rgba(226, 232, 240, 0.15)" : "rgba(15, 23, 42, 0.18)";
+        ctx.fillRect(0, y, 192, 1);
+        bCtx.fillStyle = y % 4 === 0 ? "#9c9c9c" : "#646464";
+        bCtx.fillRect(0, y, 192, 1);
       }
 
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      return tex;
+      return {
+        map: configureTex(THREE, c, { repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeat: true, isSRGB: false })
+      };
     };
 
-    const makeCakeFrostingTexture = () => {
+    const makeCakeFrostingPair = () => {
       const c = document.createElement("canvas");
-      c.width = 256;
-      c.height = 256;
+      const b = document.createElement("canvas");
+      c.width = b.width = 256;
+      c.height = b.height = 256;
       const ctx = c.getContext("2d");
+      const bCtx = b.getContext("2d");
 
       ctx.fillStyle = "#fde68a";
       ctx.fillRect(0, 0, 256, 256);
+      bCtx.fillStyle = "#747474";
+      bCtx.fillRect(0, 0, 256, 256);
 
       const sprinkles = ["#f43f5e", "#38bdf8", "#34d399", "#a78bfa", "#ffffff"];
       for (let i = 0; i < 140; i++) {
+        const sx = Math.random() * 256;
+        const sy = Math.random() * 256;
+        const rot = Math.random() * Math.PI;
         ctx.save();
-        ctx.translate(Math.random() * 256, Math.random() * 256);
-        ctx.rotate(Math.random() * Math.PI);
+        ctx.translate(sx, sy);
+        ctx.rotate(rot);
         ctx.fillStyle = sprinkles[i % sprinkles.length];
         ctx.fillRect(-4, -1.5, 8, 3);
         ctx.restore();
+
+        bCtx.save();
+        bCtx.translate(sx, sy);
+        bCtx.rotate(rot);
+        bCtx.fillStyle = "#e5e5e5";
+        bCtx.fillRect(-4, -1.5, 8, 3);
+        bCtx.restore();
       }
 
-      addMicroGrain(ctx, 256, 256, 600, 0.08, 0.06);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.RepeatWrapping;
-      return tex;
+      addMicroGrain(ctx, 256, 256, 500, 0.08, 0.06);
+      return {
+        map: configureTex(THREE, c, { repeat: true, isSRGB: true }),
+        bumpMap: configureTex(THREE, b, { repeat: true, isSRGB: false })
+      };
     };
 
     return {
-      cabinLogs: makeWoodTexture("#6b422b", "#381e10", "#241108", 8, 2, 1),
-      darkWood: makeWoodTexture("#361f13", "#180c06", "#0e0603", 5, 1, 1),
-      floorPlanks: makeWoodTexture("#6e4326", "#3e2210", "#281408", 6, 3, 4),
-      furnitureWood: makeWoodTexture("#7d4a2c", "#472613", "#2b1509", 4, 1, 1),
-      stone: makeStoneTexture(),
-      sofaMain: makeFabricTexture("#364d66", "#7aa2cc"),
-      sofaAccent: makeFabricTexture("#4d6987", "#9ec1e6"),
-      pillowWarm: makeFabricTexture("#b45309", "#fcd34d"),
-      rug: makeRugTexture(),
-      snow: makeSnowTexture(),
-      carrot: makeCarrotTexture(),
-      metal: makeBrushedMetalTexture(),
-      frosting: makeCakeFrostingTexture(),
+      envMap: createNightEnvMap(THREE),
+      cabinLogs: makeWoodPair("#6b422b", "#381e10", "#241108", 8, 2, 1),
+      darkWood: makeWoodPair("#361f13", "#180c06", "#0e0603", 5, 1, 1),
+      floorPlanks: makeWoodPair("#6e4326", "#3e2210", "#281408", 6, 3, 4),
+      furnitureWood: makeWoodPair("#7d4a2c", "#472613", "#2b1509", 4, 1, 1),
+      stone: makeStonePair(),
+      sofaMain: makeFabricPair("#364d66", "#7aa2cc"),
+      sofaAccent: makeFabricPair("#4d6987", "#9ec1e6"),
+      pillowWarm: makeFabricPair("#b45309", "#fcd34d"),
+      rug: makeRugPair(),
+      snow: makeSnowPair(),
+      carrot: makeCarrotPair(),
+      metal: makeBrushedMetalPair(),
+      frosting: makeCakeFrostingPair(),
       flame: createFlameTexture(THREE),
       windowMountain: createHighResWindowMountainTexture(THREE)
     };
@@ -1673,9 +1817,7 @@
     ctx.font = "600 22px system-ui, -apple-system, sans-serif";
     ctx.fillText(subtitle, 256, 182);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return configureTex(THREE, canvas);
   };
 
   const createDoorSign = (THREE) => {
@@ -1694,16 +1836,17 @@
 
     const plateW = 1.5;
     const plateH = 1;
+    const plateGeo = new THREE.PlaneGeometry(plateW, plateH);
 
     const frontFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(plateW, plateH),
+      plateGeo,
       new THREE.MeshBasicMaterial({ map: frontTex })
     );
     frontFace.position.z = 0.012;
     signPivot.add(frontFace);
 
     const backFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(plateW, plateH),
+      plateGeo,
       new THREE.MeshBasicMaterial({ map: backTex })
     );
     backFace.rotation.y = Math.PI;
@@ -1728,9 +1871,9 @@
 
     const snowMat = new THREE.MeshStandardMaterial({
       color: 0xf8fcff,
-      map: tex.snow,
-      bumpMap: tex.snow,
-      bumpScale: 0.03,
+      map: tex.snow.map,
+      bumpMap: tex.snow.bumpMap,
+      bumpScale: 0.032,
       roughness: 0.42,
       metalness: 0.04
     });
@@ -1742,39 +1885,36 @@
     });
 
     const carrotMat = new THREE.MeshStandardMaterial({
-      map: tex.carrot,
-      bumpMap: tex.carrot,
-      bumpScale: 0.025,
-      roughness: 0.52
+      map: tex.carrot.map,
+      bumpMap: tex.carrot.bumpMap,
+      bumpScale: 0.028,
+      roughness: 0.5
     });
 
     const woodArmMat = new THREE.MeshStandardMaterial({
-      map: tex.darkWood,
-      bumpMap: tex.darkWood,
+      map: tex.darkWood.map,
+      bumpMap: tex.darkWood.bumpMap,
       bumpScale: 0.03,
       roughness: 0.86
     });
 
-    const bottomSphere = new THREE.Mesh(new THREE.SphereGeometry(0.54, 24, 24), snowMat);
+    const sphereGeo = new THREE.SphereGeometry(1, 20, 18);
+
+    const bottomSphere = new THREE.Mesh(sphereGeo, snowMat);
     bottomSphere.position.y = 0.48;
-    bottomSphere.scale.set(1.04, 0.9, 1.0);
-    bottomSphere.castShadow = true;
-    bottomSphere.receiveShadow = true;
+    bottomSphere.scale.set(0.56, 0.486, 0.54);
     group.add(bottomSphere);
     hitboxes.push(bottomSphere);
 
-    const midSphere = new THREE.Mesh(new THREE.SphereGeometry(0.4, 24, 24), snowMat);
+    const midSphere = new THREE.Mesh(sphereGeo, snowMat);
     midSphere.position.y = 1.16;
-    midSphere.scale.set(1.0, 0.94, 0.98);
-    midSphere.castShadow = true;
-    midSphere.receiveShadow = true;
+    midSphere.scale.set(0.4, 0.376, 0.392);
     group.add(midSphere);
     hitboxes.push(midSphere);
 
-    const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.29, 24, 24), snowMat);
+    const headSphere = new THREE.Mesh(sphereGeo, snowMat);
     headSphere.position.y = 1.72;
-    headSphere.castShadow = true;
-    headSphere.receiveShadow = true;
+    headSphere.scale.setScalar(0.29);
     group.add(headSphere);
     hitboxes.push(headSphere);
 
@@ -1784,60 +1924,63 @@
 
     const hatMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a5f,
-      map: tex.sofaMain,
-      bumpMap: tex.sofaMain,
+      map: tex.sofaMain.map,
+      bumpMap: tex.sofaMain.bumpMap,
       bumpScale: 0.02,
       roughness: 0.65
     });
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.035, 24), hatMat);
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.28, 24), hatMat);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.38, 0.035, 22), hatMat);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.28, 22), hatMat);
     crown.position.y = 0.15;
     const band = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.225, 0.225, 0.055, 24),
-      new THREE.MeshStandardMaterial({ color: 0x7dd3fc, metalness: 0.45, roughness: 0.25 })
+      new THREE.CylinderGeometry(0.225, 0.225, 0.055, 22),
+      new THREE.MeshStandardMaterial({ color: 0x7dd3fc, metalness: 0.55, roughness: 0.22, envMap: tex.envMap })
     );
     band.position.y = 0.04;
     hatGroup.add(brim, crown, band);
     group.add(hatGroup);
     hitboxes.push(brim, crown, band);
 
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 12), coalMat);
+    const eyeGeo = new THREE.SphereGeometry(0.034, 10, 10);
+    const eyeL = new THREE.Mesh(eyeGeo, coalMat);
     eyeL.position.set(-0.095, 1.78, 0.26);
-    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.034, 12, 12), coalMat);
+    const eyeR = new THREE.Mesh(eyeGeo, coalMat);
     eyeR.position.set(0.095, 1.78, 0.26);
     group.add(eyeL, eyeR);
     hitboxes.push(eyeL, eyeR);
 
+    const smileDotGeo = new THREE.SphereGeometry(0.02, 8, 8);
     for (let i = -2; i <= 2; i++) {
       const ang = (i / 2) * 0.45;
-      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 10), coalMat);
+      const dot = new THREE.Mesh(smileDotGeo, coalMat);
       dot.position.set(Math.sin(ang) * 0.14, 1.64 + Math.abs(i) * 0.012, Math.cos(ang) * 0.265);
       group.add(dot);
       hitboxes.push(dot);
     }
 
-    const carrotGeo = new THREE.ConeGeometry(0.052, 0.34, 16);
+    const carrotGeo = new THREE.ConeGeometry(0.052, 0.34, 14);
     carrotGeo.rotateX(Math.PI / 2);
     const carrotNose = new THREE.Mesh(carrotGeo, carrotMat);
     carrotNose.position.set(0, 1.71, 0.41);
     carrotNose.rotation.x = 0.08;
-    carrotNose.castShadow = true;
     group.add(carrotNose);
     hitboxes.push(carrotNose);
 
+    const btnGeo = new THREE.SphereGeometry(0.036, 10, 10);
     [1.28, 1.12, 0.96].forEach((by) => {
-      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 12), coalMat);
+      const btn = new THREE.Mesh(btnGeo, coalMat);
       btn.position.set(0, by, 0.39);
       group.add(btn);
       hitboxes.push(btn);
     });
 
-    const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.036, 0.68, 10), woodArmMat);
+    const armGeo = new THREE.CylinderGeometry(0.022, 0.036, 0.68, 8);
+    const armL = new THREE.Mesh(armGeo, woodArmMat);
     armL.position.set(-0.62, 1.24, 0.04);
     armL.rotation.z = Math.PI / 2.6;
     armL.rotation.y = 0.22;
 
-    const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.036, 0.68, 10), woodArmMat);
+    const armR = new THREE.Mesh(armGeo, woodArmMat);
     armR.position.set(0.62, 1.24, 0.04);
     armR.rotation.z = -Math.PI / 2.6;
     armR.rotation.y = -0.22;
@@ -1849,9 +1992,12 @@
 
     const chainMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
-      map: tex.metal,
-      metalness: 0.85,
-      roughness: 0.22
+      map: tex.metal.map,
+      bumpMap: tex.metal.bumpMap,
+      bumpScale: 0.01,
+      metalness: 0.88,
+      roughness: 0.2,
+      envMap: tex.envMap
     });
 
     const chainCurve = new THREE.CatmullRomCurve3([
@@ -1861,7 +2007,7 @@
       new THREE.Vector3(0.11, -0.05, 0.36),
       new THREE.Vector3(0.18, 0.04, 0.24)
     ]);
-    const chainGeo = new THREE.TubeGeometry(chainCurve, 24, 0.011, 8, false);
+    const chainGeo = new THREE.TubeGeometry(chainCurve, 20, 0.011, 6, false);
     const chainMesh = new THREE.Mesh(chainGeo, chainMat);
     necklaceGroup.add(chainMesh);
     hitboxes.push(chainMesh);
@@ -1873,32 +2019,35 @@
       color: 0xbae6fd,
       emissive: 0x0284c7,
       emissiveIntensity: 0.25,
-      metalness: 0.55,
-      roughness: 0.2
+      metalness: 0.65,
+      roughness: 0.18,
+      envMap: tex.envMap
     });
     state.snowmanSnowflakeMat = snowflakeMat;
 
     const locketBacking = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.088, 0.088, 0.016, 20),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 })
+      new THREE.CylinderGeometry(0.088, 0.088, 0.016, 18),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.75, roughness: 0.28, envMap: tex.envMap })
     );
     locketBacking.rotation.x = Math.PI / 2;
     pendantGroup.add(locketBacking);
     hitboxes.push(locketBacking);
 
+    const armFlakeGeo = new THREE.BoxGeometry(0.13, 0.015, 0.022);
+    const branchFlakeGeo = new THREE.BoxGeometry(0.036, 0.011, 0.02);
     for (let s = 0; s < 3; s++) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.015, 0.022), snowflakeMat);
+      const arm = new THREE.Mesh(armFlakeGeo, snowflakeMat);
       arm.rotation.z = (s * Math.PI) / 3;
       arm.position.z = 0.014;
       pendantGroup.add(arm);
       hitboxes.push(arm);
 
-      const branchA = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.011, 0.02), snowflakeMat);
+      const branchA = new THREE.Mesh(branchFlakeGeo, snowflakeMat);
       branchA.position.set(0.035, 0.015, 0.014);
       branchA.rotation.z = (s * Math.PI) / 3 + 0.65;
       pendantGroup.add(branchA);
 
-      const branchB = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.011, 0.02), snowflakeMat);
+      const branchB = new THREE.Mesh(branchFlakeGeo, snowflakeMat);
       branchB.position.set(-0.035, -0.015, 0.014);
       branchB.rotation.z = (s * Math.PI) / 3 + 0.65;
       pendantGroup.add(branchB);
@@ -1916,69 +2065,62 @@
     return group;
   };
 
-const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
+  const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     const c = document.createElement("canvas");
-    c.width = 512;
-    c.height = 128;
+    c.width = 384;
+    c.height = 96;
     const ctx = c.getContext("2d");
 
-    ctx.clearRect(0, 0, 512, 128);
+    ctx.clearRect(0, 0, 384, 96);
 
-    // Degradado longitudinal desde la cabeza (derecha, x=512) hacia la punta de la cola (izquierda, x=0)
-    const longGrad = ctx.createLinearGradient(512, 64, 0, 64);
+    const longGrad = ctx.createLinearGradient(384, 48, 0, 48);
     longGrad.addColorStop(0.0, `rgba(${innerRgb}, 0.95)`);
     longGrad.addColorStop(0.18, `rgba(${innerRgb}, 0.65)`);
     longGrad.addColorStop(0.55, `rgba(${outerRgb}, 0.25)`);
     longGrad.addColorStop(1.0, `rgba(${outerRgb}, 0.0)`);
 
-    // Dibujar estela con bordes suaves
     ctx.fillStyle = longGrad;
     ctx.beginPath();
-    ctx.moveTo(512, 54);
-    ctx.quadraticCurveTo(260, 26, 0, 4);
-    ctx.lineTo(0, 124);
-    ctx.quadraticCurveTo(260, 102, 512, 74);
+    ctx.moveTo(384, 40.5);
+    ctx.quadraticCurveTo(195, 19.5, 0, 3);
+    ctx.lineTo(0, 93);
+    ctx.quadraticCurveTo(195, 76.5, 384, 55.5);
     ctx.closePath();
     ctx.fill();
 
-    // Núcleo central más intenso en la estela
-    const coreGrad = ctx.createLinearGradient(512, 64, 140, 64);
+    const coreGrad = ctx.createLinearGradient(384, 48, 105, 48);
     coreGrad.addColorStop(0.0, "rgba(255, 255, 255, 0.9)");
     coreGrad.addColorStop(0.4, `rgba(${innerRgb}, 0.35)`);
     coreGrad.addColorStop(1.0, `rgba(${innerRgb}, 0.0)`);
 
     ctx.fillStyle = coreGrad;
     ctx.beginPath();
-    ctx.moveTo(512, 60);
-    ctx.lineTo(140, 50);
-    ctx.lineTo(140, 78);
-    ctx.lineTo(512, 68);
+    ctx.moveTo(384, 45);
+    ctx.lineTo(105, 37.5);
+    ctx.lineTo(105, 58.5);
+    ctx.lineTo(384, 51);
     ctx.closePath();
     ctx.fill();
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return configureTex(THREE, c);
   };
 
   const createCometComaTexture = (THREE, rgb) => {
     const c = document.createElement("canvas");
-    c.width = 128;
-    c.height = 128;
+    c.width = 96;
+    c.height = 96;
     const ctx = c.getContext("2d");
 
-    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+    const grad = ctx.createRadialGradient(48, 48, 2, 48, 48, 46);
     grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
     grad.addColorStop(0.22, "rgba(255, 255, 255, 0.85)");
     grad.addColorStop(0.5, `rgba(${rgb}, 0.42)`);
     grad.addColorStop(1.0, `rgba(${rgb}, 0.0)`);
 
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 128);
+    ctx.fillRect(0, 0, 96, 96);
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return configureTex(THREE, c);
   };
 
   const createComet = (THREE, scale = 1, colorHex = 0x7dd3fc) => {
@@ -1991,14 +2133,12 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     const ionTailTex = createCometTailTexture(THREE, ionRgb, "56, 189, 248");
     const dustTailTex = createCometTailTexture(THREE, dustRgb, "253, 224, 71");
 
-    // 1. Cabeza / Núcleo incandescente (en el origen [0,0,0], siempre al frente)
     const nucleus = new THREE.Mesh(
-      new THREE.SphereGeometry(0.14 * scale, 16, 16),
+      new THREE.SphereGeometry(0.14 * scale, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0xffffff })
     );
     group.add(nucleus);
 
-    // 2. Coma atmosférica (Sprite que siempre mira a cámara sin bordes duros)
     const comaSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: comaTex,
@@ -2010,11 +2150,10 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     comaSprite.scale.set(1.45 * scale, 1.45 * scale, 1);
     group.add(comaSprite);
 
-    // 3. Cola de iones (larga y recta hacia -X, detrás de la cabeza)
     const tailLen = 9.5 * scale;
     const tailWidth = 1.35 * scale;
     const ionGeo = new THREE.PlaneGeometry(tailLen, tailWidth);
-    ionGeo.translate(-tailLen / 2, 0, 0); // La cabeza queda en X=0, la cola se extiende hacia -X
+    ionGeo.translate(-tailLen / 2, 0, 0);
 
     const ionMat = new THREE.MeshBasicMaterial({
       map: ionTailTex,
@@ -2027,10 +2166,9 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
 
     const ionPlaneA = new THREE.Mesh(ionGeo, ionMat);
     const ionPlaneB = new THREE.Mesh(ionGeo, ionMat);
-    ionPlaneB.rotation.x = Math.PI / 2; // Cruz volumétrica 3D para que se vea desde cualquier ángulo
+    ionPlaneB.rotation.x = Math.PI / 2;
     group.add(ionPlaneA, ionPlaneB);
 
-    // 4. Cola de polvo (un poco más corta, abierta y ligeramente inclinada)
     const dustLen = 6.2 * scale;
     const dustWidth = 1.75 * scale;
     const dustGeo = new THREE.PlaneGeometry(dustLen, dustWidth);
@@ -2046,13 +2184,13 @@ const createCometTailTexture = (THREE, innerRgb, outerRgb) => {
     });
 
     const dustPlane = new THREE.Mesh(dustGeo, dustMat);
-    dustPlane.rotation.z = 0.08; // Ligera curvatura/apertura respecto a la cola de iones
+    dustPlane.rotation.z = 0.08;
     group.add(dustPlane);
 
     return group;
   };
 
-const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
+  const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const c = document.createElement("canvas");
     c.width = 256;
     c.height = 128;
@@ -2061,14 +2199,12 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 256, 128);
 
-    // Bandas atmosféricas horizontales
     for (let y = 0; y < 128; y += 6) {
       ctx.fillStyle = y % 12 === 0 ? bandHex : spotHex;
       ctx.globalAlpha = 0.14 + Math.random() * 0.2;
       ctx.fillRect(0, y, 256, 3 + Math.random() * 5);
     }
 
-    // Tormentas / manchas sutiles
     for (let i = 0; i < 14; i++) {
       ctx.fillStyle = i % 2 === 0 ? bandHex : "#ffffff";
       ctx.globalAlpha = 0.12;
@@ -2086,9 +2222,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     }
     ctx.globalAlpha = 1;
 
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return configureTex(THREE, c);
   };
 
   const createPlanet = (THREE, {
@@ -2105,9 +2239,11 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const planetTex = createPlanetTexture(THREE, baseColorStr, bandColor, spotColor);
 
     const planetMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(radius, 28, 28),
+      new THREE.SphereGeometry(radius, 24, 22),
       new THREE.MeshStandardMaterial({
         map: planetTex,
+        bumpMap: planetTex,
+        bumpScale: 0.015,
         roughness: 0.62,
         metalness: 0.08
       })
@@ -2115,9 +2251,8 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     planetMesh.rotation.z = tilt * 0.4;
     group.add(planetMesh);
 
-    // Halo atmosférico suave
     const atmo = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 1.18, 22, 22),
+      new THREE.SphereGeometry(radius * 1.18, 18, 16),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -2128,10 +2263,9 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     );
     group.add(atmo);
 
-    // Sistema de anillos (opcional)
     if (ringColor) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(radius * 1.42, radius * 2.35, 42),
+        new THREE.RingGeometry(radius * 1.42, radius * 2.35, 36),
         new THREE.MeshBasicMaterial({
           color: ringColor,
           side: THREE.DoubleSide,
@@ -2145,10 +2279,9 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       group.add(ring);
     }
 
-    // Luna pequeña orbitando (opcional)
     if (hasMoon) {
       const moon = new THREE.Mesh(
-        new THREE.SphereGeometry(radius * 0.22, 12, 12),
+        new THREE.SphereGeometry(radius * 0.22, 10, 10),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 })
       );
       moon.position.set(radius * 1.85, radius * 0.35, 0);
@@ -2164,27 +2297,26 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       new THREE.CylinderGeometry(0.18 * scale, 0.28 * scale, 1.15 * scale, 8),
       new THREE.MeshStandardMaterial({
         color: 0x382216,
-        map: barkTex,
-        bumpMap: barkTex,
+        map: barkTex.map,
+        bumpMap: barkTex.bumpMap,
         bumpScale: 0.035,
         roughness: 0.92
       })
     );
     trunk.position.y = 0.57 * scale;
-    trunk.castShadow = true;
     group.add(trunk);
 
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0x10334a,
-      map: barkTex,
-      bumpMap: barkTex,
+      map: barkTex.map,
+      bumpMap: barkTex.bumpMap,
       bumpScale: 0.02,
       roughness: 0.84
     });
     const snowCapMat = new THREE.MeshStandardMaterial({
       color: 0xf4f9ff,
-      map: snowTex,
-      bumpMap: snowTex,
+      map: snowTex.map,
+      bumpMap: snowTex.bumpMap,
       bumpScale: 0.025,
       roughness: 0.52
     });
@@ -2196,13 +2328,11 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     ];
 
     tiers.forEach((t) => {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r * scale, t.h * scale, 10), foliageMat);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(t.r * scale, t.h * scale, 9), foliageMat);
       cone.position.y = t.y * scale;
-      cone.castShadow = true;
-      cone.receiveShadow = true;
       group.add(cone);
 
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(t.r * 0.74 * scale, t.h * 0.44 * scale, 10), snowCapMat);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(t.r * 0.74 * scale, t.h * 0.44 * scale, 9), snowCapMat);
       cap.position.y = (t.y + t.h * 0.31) * scale;
       group.add(cap);
     });
@@ -2210,15 +2340,16 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     return group;
   };
 
-  const createLantern = (THREE, metalTex = null) => {
+  const createLantern = (THREE, metalTex = null, envMap = null) => {
     const group = new THREE.Group();
     const ironMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      map: metalTex,
-      bumpMap: metalTex,
+      map: metalTex.map,
+      bumpMap: metalTex.bumpMap,
       bumpScale: 0.015,
       metalness: 0.78,
-      roughness: 0.34
+      roughness: 0.34,
+      envMap
     });
     const glassMat = new THREE.MeshBasicMaterial({ color: 0xffe299 });
 
@@ -2256,11 +2387,9 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const moonLight = new THREE.DirectionalLight(0xe0f2fe, 1.65);
     moonLight.position.set(16, 24, -22);
-    moonLight.castShadow = true;
-    moonLight.shadow.mapSize.set(1024, 1024);
     scene.add(moonLight);
 
-    const domeGeo = new THREE.SphereGeometry(120, 32, 24);
+    const domeGeo = new THREE.SphereGeometry(120, 28, 20);
     const domeMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -2297,7 +2426,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     });
     scene.add(new THREE.Mesh(domeGeo, domeMat));
 
-    const auroraGeo = new THREE.PlaneGeometry(105, 16, 32, 8);
+    const auroraGeo = new THREE.PlaneGeometry(105, 16, 16, 4);
     const auroraMat = new THREE.MeshBasicMaterial({
       color: 0x2dd4bf,
       transparent: true,
@@ -2312,7 +2441,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.auroraMesh = auroraMesh;
 
     const starGeo = new THREE.BufferGeometry();
-    const starCount = 1300;
+    const starCount = isLowPowerDevice() ? 750 : 1200;
     const starPos = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
     const palette = [
@@ -2352,11 +2481,11 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const moonGroup = new THREE.Group();
     moonGroup.position.set(17, 23, -48);
     const moonCore = new THREE.Mesh(
-      new THREE.SphereGeometry(2.6, 28, 28),
+      new THREE.SphereGeometry(2.6, 22, 20),
       new THREE.MeshBasicMaterial({ color: 0xfef9c3 })
     );
     const moonHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(4.6, 24, 24),
+      new THREE.SphereGeometry(4.6, 18, 16),
       new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.2, depthWrite: false })
     );
     moonGroup.add(moonCore, moonHalo);
@@ -2364,7 +2493,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
 	state.planets = [];
 
-    // 1. Saturno (interactivo - mantiene su hitbox para el acertijo)
     const saturn = createPlanet(THREE, {
       radius: 1.4,
       color: 0xfde68a,
@@ -2376,7 +2504,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     saturn.position.set(-18, 26, -52);
     saturn.userData = { rotSpeed: 0.25 };
     const saturnHitbox = new THREE.Mesh(
-      new THREE.SphereGeometry(3.4, 16, 16),
+      new THREE.SphereGeometry(3.4, 12, 12),
       new THREE.MeshBasicMaterial({ visible: false })
     );
     saturn.add(saturnHitbox);
@@ -2384,7 +2512,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(saturn);
     state.planets.push(saturn);
 
-    // 2. Gigante de hielo (tipo Neptuno) con luna
     const iceGiant = createPlanet(THREE, {
       radius: 0.95,
       color: 0x38bdf8,
@@ -2398,7 +2525,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(iceGiant);
     state.planets.push(iceGiant);
 
-    // 3. Planeta rojizo (tipo Marte)
     const marsPlanet = createPlanet(THREE, {
       radius: 0.72,
       color: 0xf97316,
@@ -2411,7 +2537,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(marsPlanet);
     state.planets.push(marsPlanet);
 
-    // 4. Gigante gaseoso (tipo Júpiter) con bandas y luna
     const jupiter = createPlanet(THREE, {
       radius: 1.65,
       color: 0xfdba74,
@@ -2425,7 +2550,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(jupiter);
     state.planets.push(jupiter);
 
-    // 5. Planeta anillado violeta / exoplaneta
     const violetRinged = createPlanet(THREE, {
       radius: 0.88,
       color: 0xc084fc,
@@ -2439,7 +2563,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(violetRinged);
     state.planets.push(violetRinged);
 
-    // 6. Planeta esmeralda / turquesa (tipo Urano) con anillo fino
     const uranus = createPlanet(THREE, {
       radius: 0.82,
       color: 0x2dd4bf,
@@ -2453,7 +2576,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(uranus);
     state.planets.push(uranus);
 
-    // 7. Planeta dorado lejano
     const venusPlanet = createPlanet(THREE, {
       radius: 0.58,
       color: 0xfef08a,
@@ -2466,7 +2588,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(venusPlanet);
     state.planets.push(venusPlanet);
 
-    // 8. Planeta azul profundo en el horizonte izquierdo
     const deepBluePlanet = createPlanet(THREE, {
       radius: 0.68,
       color: 0x60a5fa,
@@ -2490,7 +2611,8 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(comet2);
     state.comets.push(comet2);
 
-    const groundGeo = new THREE.PlaneGeometry(160, 160, 72, 72);
+    const groundSegs = isLowPowerDevice() ? 48 : 64;
+    const groundGeo = new THREE.PlaneGeometry(160, 160, groundSegs, groundSegs);
     groundGeo.rotateX(-Math.PI / 2);
     const posAttr = groundGeo.attributes.position;
     for (let i = 0; i < posAttr.count; i++) {
@@ -2512,28 +2634,27 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const ground = new THREE.Mesh(
       groundGeo,
       new THREE.MeshStandardMaterial({
-        map: tex.snow,
-        bumpMap: tex.snow,
+        map: tex.snow.map,
+        bumpMap: tex.snow.bumpMap,
         bumpScale: 0.055,
         color: 0xe6f2ff,
         roughness: 0.66,
         metalness: 0.05
       })
     );
-    ground.receiveShadow = true;
     scene.add(ground);
 
     const mountainMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a66,
-      map: tex.stone,
-      bumpMap: tex.stone,
+      map: tex.stone.map,
+      bumpMap: tex.stone.bumpMap,
       bumpScale: 0.06,
       roughness: 0.86
     });
     const snowPeakMat = new THREE.MeshStandardMaterial({
       color: 0xf1f7ff,
-      map: tex.snow,
-      bumpMap: tex.snow,
+      map: tex.snow.map,
+      bumpMap: tex.snow.bumpMap,
       bumpScale: 0.03,
       roughness: 0.55
     });
@@ -2557,8 +2678,8 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const pathMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(2.15, 11.5),
       new THREE.MeshStandardMaterial({
-        map: tex.stone,
-        bumpMap: tex.stone,
+        map: tex.stone.map,
+        bumpMap: tex.stone.bumpMap,
         bumpScale: 0.065,
         color: 0xa4bdd9,
         roughness: 0.86
@@ -2566,19 +2687,18 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     );
     pathMesh.rotation.x = -Math.PI / 2;
     pathMesh.position.set(-0.45, 0.035, 3.8);
-    pathMesh.receiveShadow = true;
     scene.add(pathMesh);
 
     const metalTexMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      map: tex.metal,
-      bumpMap: tex.metal,
+      map: tex.metal.map,
+      bumpMap: tex.metal.bumpMap,
       bumpScale: 0.02,
-      metalness: 0.76,
-      roughness: 0.35
+      metalness: 0.78,
+      roughness: 0.32,
+      envMap: tex.envMap
     });
 
-    // Farola movida al lado izquierdo del sendero para no tapar el muñeco de nieve
     const pathLampPost = new THREE.Group();
     pathLampPost.position.set(-1.85, 0, 3.1);
     const postPole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 2.25, 10), metalTexMat);
@@ -2601,7 +2721,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     pathLampPost.add(postLight);
     scene.add(pathLampPost);
 
-    // Muñeco de nieve (Capitán Escarcha) despejado junto a la cabaña
     const snowman = createSnowmanGroup(THREE, tex);
     snowman.position.set(1.55, 0.02, 0.45);
     snowman.rotation.y = -0.38;
@@ -2614,39 +2733,37 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(cabin);
 
     const wallMat = new THREE.MeshStandardMaterial({
-      map: tex.cabinLogs,
-      bumpMap: tex.cabinLogs,
+      map: tex.cabinLogs.map,
+      bumpMap: tex.cabinLogs.bumpMap,
       bumpScale: 0.07,
       roughness: 0.75
     });
     const darkWoodMat = new THREE.MeshStandardMaterial({
-      map: tex.darkWood,
-      bumpMap: tex.darkWood,
+      map: tex.darkWood.map,
+      bumpMap: tex.darkWood.bumpMap,
       bumpScale: 0.05,
       roughness: 0.84
     });
     const roofSnowMat = new THREE.MeshStandardMaterial({
-      map: tex.snow,
-      bumpMap: tex.snow,
+      map: tex.snow.map,
+      bumpMap: tex.snow.bumpMap,
       bumpScale: 0.05,
       color: 0xf5faff,
       roughness: 0.5
     });
     const stoneMat = new THREE.MeshStandardMaterial({
-      map: tex.stone,
-      bumpMap: tex.stone,
+      map: tex.stone.map,
+      bumpMap: tex.stone.bumpMap,
       bumpScale: 0.08,
       roughness: 0.88
     });
 
     const foundation = new THREE.Mesh(new THREE.BoxGeometry(5.85, 0.26, 4.65), stoneMat);
     foundation.position.set(0, 0.13, 0);
-    foundation.receiveShadow = true;
     cabin.add(foundation);
 
     const porchDeck = new THREE.Mesh(new THREE.BoxGeometry(5.85, 0.18, 1.35), darkWoodMat);
     porchDeck.position.set(0, 0.09, 2.85);
-    porchDeck.receiveShadow = true;
     cabin.add(porchDeck);
 
     const porchStep = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.55), darkWoodMat);
@@ -2655,33 +2772,33 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.15, 4.4), wallMat);
     bodyMesh.position.y = 1.75;
-    bodyMesh.castShadow = true;
-    bodyMesh.receiveShadow = true;
     cabin.add(bodyMesh);
 
+    const cornerBeamGeo = new THREE.BoxGeometry(0.24, 3.18, 0.24);
     [
       [-2.82, 1.75, 2.22],
       [2.82, 1.75, 2.22],
       [-2.82, 1.75, -2.22],
       [2.82, 1.75, -2.22]
     ].forEach(([cx, cy, cz]) => {
-      const cornerBeam = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.18, 0.24), darkWoodMat);
+      const cornerBeam = new THREE.Mesh(cornerBeamGeo, darkWoodMat);
       cornerBeam.position.set(cx, cy, cz);
       cabin.add(cornerBeam);
     });
 
+    const postGeo = new THREE.BoxGeometry(0.18, 3.05, 0.18);
     [-2.7, -0.05, 2.7].forEach((px) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.05, 0.18), darkWoodMat);
+      const post = new THREE.Mesh(postGeo, darkWoodMat);
       post.position.set(px, 1.68, 3.38);
-      post.castShadow = true;
       cabin.add(post);
     });
 
     const railTop = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.1, 0.12), darkWoodMat);
     railTop.position.set(1.35, 0.92, 3.38);
     cabin.add(railTop);
+    const balusterGeo = new THREE.BoxGeometry(0.06, 0.76, 0.06);
     for (let rx = 0.25; rx <= 2.45; rx += 0.36) {
-      const baluster = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.76, 0.06), darkWoodMat);
+      const baluster = new THREE.Mesh(balusterGeo, darkWoodMat);
       baluster.position.set(rx, 0.52, 3.38);
       cabin.add(baluster);
     }
@@ -2716,7 +2833,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.4, 0.85), stoneMat);
     chimney.position.set(1.65, 4.4, -0.45);
-    chimney.castShadow = true;
     cabin.add(chimney);
 
     const chimneyCap = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.16, 1.02), stoneMat);
@@ -2747,26 +2863,27 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.windowLight = windowLight;
 
     state.porchLanternLights = [postLight];
-    const lanternLeft = createLantern(THREE, tex.metal);
+    const lanternLeft = createLantern(THREE, tex.metal, tex.envMap);
     lanternLeft.position.set(-1.75, 2.15, 2.22);
     cabin.add(lanternLeft);
 
-    const lanternRight = createLantern(THREE, tex.metal);
+    const lanternRight = createLantern(THREE, tex.metal, tex.envMap);
     lanternRight.position.set(0.05, 2.15, 2.22);
     cabin.add(lanternRight);
 
     const logPile = new THREE.Group();
     logPile.position.set(-2.22, 0.34, 2.42);
     const logMat = new THREE.MeshStandardMaterial({
-      map: tex.darkWood,
-      bumpMap: tex.darkWood,
+      map: tex.darkWood.map,
+      bumpMap: tex.darkWood.bumpMap,
       bumpScale: 0.04,
       roughness: 0.9
     });
+    const logGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.45, 8);
+    logGeo.rotateX(Math.PI / 2);
     for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 4 - row; col++) {
-        const log = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.45, 8), logMat);
-        log.rotation.x = Math.PI / 2;
+        const log = new THREE.Mesh(logGeo, logMat);
         log.position.set(col * 0.18 + row * 0.09, row * 0.15, 0);
         logPile.add(log);
       }
@@ -2784,8 +2901,8 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const doorMesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.24, 2.18, 0.12),
       new THREE.MeshStandardMaterial({
-        map: tex.furnitureWood,
-        bumpMap: tex.furnitureWood,
+        map: tex.furnitureWood.map,
+        bumpMap: tex.furnitureWood.bumpMap,
         bumpScale: 0.05,
         color: 0x8a5132,
         roughness: 0.65,
@@ -2794,16 +2911,16 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       })
     );
     doorMesh.position.set(0.62, 0, 0);
-    doorMesh.castShadow = true;
     doorPivot.add(doorMesh);
 
     const knob = new THREE.Mesh(
-      new THREE.SphereGeometry(0.075, 16, 16),
+      new THREE.SphereGeometry(0.075, 14, 14),
       new THREE.MeshStandardMaterial({
         color: 0xfacc15,
-        map: tex.metal,
-        metalness: 0.85,
-        roughness: 0.22
+        map: tex.metal.map,
+        metalness: 0.88,
+        roughness: 0.2,
+        envMap: tex.envMap
       })
     );
     knob.position.set(1.08, -0.05, 0.09);
@@ -2842,19 +2959,20 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     });
 
     const rockMat = new THREE.MeshStandardMaterial({
-      map: tex.stone,
-      bumpMap: tex.stone,
+      map: tex.stone.map,
+      bumpMap: tex.stone.bumpMap,
       bumpScale: 0.06,
       color: 0x64748b,
       roughness: 0.88
     });
     const rockSnowMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
-      map: tex.snow,
-      bumpMap: tex.snow,
+      map: tex.snow.map,
+      bumpMap: tex.snow.bumpMap,
       bumpScale: 0.025,
       roughness: 0.55
     });
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
     [
       { x: -2.2, z: 2.2, s: 0.45 },
       { x: -2.6, z: 5.4, s: 0.55 },
@@ -2862,21 +2980,21 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       { x: 3.8, z: 1.2, s: 0.65 }
     ].forEach((rk) => {
       const rg = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.DodecahedronGeometry(rk.s, 0), rockMat);
+      const body = new THREE.Mesh(rockGeo, rockMat);
       body.position.y = rk.s * 0.55;
-      body.scale.set(1.2, 0.78, 1.0);
+      body.scale.set(rk.s * 1.2, rk.s * 0.78, rk.s * 1.0);
       rg.add(body);
 
-      const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(rk.s * 0.82, 0), rockSnowMat);
+      const cap = new THREE.Mesh(rockGeo, rockSnowMat);
       cap.position.y = rk.s * 0.82;
-      cap.scale.set(1.05, 0.45, 0.92);
+      cap.scale.set(rk.s * 0.86, rk.s * 0.37, rk.s * 0.75);
       rg.add(cap);
 
       rg.position.set(rk.x, 0, rk.z);
       scene.add(rg);
     });
 
-    const snowCount = 950;
+    const snowCount = isLowPowerDevice() ? 550 : 880;
     const snowGeo = new THREE.BufferGeometry();
     const snowPositions = new Float32Array(snowCount * 3);
     const snowSpeeds = new Float32Array(snowCount);
@@ -2896,9 +3014,12 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.snowSystem = snowSystem;
 
     state.smokeParticles = [];
-    const smokeMat = new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.35 });
-    for (let i = 0; i < 14; i++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 10), smokeMat.clone());
+    const smokeGeo = new THREE.SphereGeometry(0.22, 8, 8);
+    for (let i = 0; i < 12; i++) {
+      const puff = new THREE.Mesh(
+        smokeGeo,
+        new THREE.MeshBasicMaterial({ color: 0xdbeafe, transparent: true, opacity: 0.35 })
+      );
       puff.position.set(1.65, 5.75 + i * 0.35, -0.45);
       puff.userData = { offset: i * 0.45 };
       scene.add(puff);
@@ -2911,24 +3032,25 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
   // ============================================
   // Globos, Guirnaldas y Encendedor Oculto
   // ============================================
-  const createBalloonMesh = (THREE, colorHex, scale = 1, fabricTex = null) => {
+  const createBalloonMesh = (THREE, colorHex, scale = 1, fabricTex = null, envMap = null) => {
     const group = new THREE.Group();
 
-    const bodyGeo = new THREE.SphereGeometry(0.18 * scale, 20, 20);
+    const bodyGeo = new THREE.SphereGeometry(0.18 * scale, 16, 16);
     bodyGeo.scale(0.92, 1.18, 0.92);
     const bodyMat = new THREE.MeshStandardMaterial({
       color: colorHex,
-      map: fabricTex,
-      bumpMap: fabricTex,
+      map: fabricTex.map,
+      bumpMap: fabricTex.bumpMap,
       bumpScale: 0.008,
-      roughness: 0.24,
-      metalness: 0.1
+      roughness: 0.22,
+      metalness: 0.22,
+      envMap
     });
     const body = new THREE.Mesh(bodyGeo, bodyMat);
     group.add(body);
 
     const knot = new THREE.Mesh(
-      new THREE.ConeGeometry(0.032 * scale, 0.055 * scale, 10),
+      new THREE.ConeGeometry(0.032 * scale, 0.055 * scale, 8),
       bodyMat
     );
     knot.rotation.x = Math.PI;
@@ -2937,7 +3059,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const stringLen = 0.72 * scale;
     const ribbon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.005, 0.005, stringLen, 6),
+      new THREE.CylinderGeometry(0.005, 0.005, stringLen, 5),
       new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.75 })
     );
     ribbon.position.y = -0.23 * scale - stringLen / 2;
@@ -2949,13 +3071,26 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
   const createBuntingGarland = (THREE, startVec, endVec, sag = 0.35, count = 9, fabricTex = null) => {
     const group = new THREE.Group();
     const colors = [0xf43f5e, 0xfacc15, 0x38bdf8, 0x34d399, 0xa78bfa, 0xfb923c];
+    const flagMats = colors.map(
+      (col) =>
+        new THREE.MeshStandardMaterial({
+          color: col,
+          map: fabricTex.map,
+          bumpMap: fabricTex.bumpMap,
+          bumpScale: 0.01,
+          roughness: 0.48,
+          side: THREE.DoubleSide
+        })
+    );
+    const flagGeo = new THREE.ConeGeometry(0.11, 0.24, 3);
+    flagGeo.rotateX(Math.PI);
 
     const start = new THREE.Vector3(startVec.x, startVec.y, startVec.z);
     const end = new THREE.Vector3(endVec.x, endVec.y, endVec.z);
 
     const cordPts = [];
-    for (let i = 0; i <= 20; i++) {
-      const t = i / 20;
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16;
       const p = new THREE.Vector3().lerpVectors(start, end, t);
       p.y -= Math.sin(t * Math.PI) * sag;
       cordPts.push(p);
@@ -2972,17 +3107,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       const pos = new THREE.Vector3().lerpVectors(start, end, t);
       pos.y -= Math.sin(t * Math.PI) * sag;
 
-      const flagGeo = new THREE.ConeGeometry(0.11, 0.24, 3);
-      flagGeo.rotateX(Math.PI);
-      const flagMat = new THREE.MeshStandardMaterial({
-        color: colors[(i - 1) % colors.length],
-        map: fabricTex,
-        bumpMap: fabricTex,
-        bumpScale: 0.01,
-        roughness: 0.48,
-        side: THREE.DoubleSide
-      });
-      const flag = new THREE.Mesh(flagGeo, flagMat);
+      const flag = new THREE.Mesh(flagGeo, flagMats[(i - 1) % flagMats.length]);
       flag.position.copy(pos);
       flag.position.y -= 0.12;
       flag.lookAt(pos.x, pos.y - 0.12, pos.z + 1);
@@ -2992,17 +3117,18 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     return group;
   };
 
-  const createLighterGroup = (THREE, metalMat, metalTex = null) => {
+  const createLighterGroup = (THREE, metalMat, metalTex = null, envMap = null) => {
     const group = new THREE.Group();
     const hitboxes = [];
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0xd97706,
-      map: metalTex,
-      bumpMap: metalTex,
+      map: metalTex.map,
+      bumpMap: metalTex.bumpMap,
       bumpScale: 0.015,
-      roughness: 0.34,
-      metalness: 0.35
+      roughness: 0.28,
+      metalness: 0.55,
+      envMap
     });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.18, 0.065), bodyMat);
     body.position.y = 0.09;
@@ -3015,7 +3141,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     hitboxes.push(guard);
 
     const wheel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.024, 0.072, 12),
+      new THREE.CylinderGeometry(0.024, 0.024, 0.072, 10),
       metalMat
     );
     wheel.rotation.z = Math.PI / 2;
@@ -3037,7 +3163,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const hitboxes = [];
     const accentMeshes = [];
 
-    const legGeo = new THREE.CylinderGeometry(0.045, 0.032, 0.16, 10);
+    const legGeo = new THREE.CylinderGeometry(0.045, 0.032, 0.16, 8);
     const lx = width / 2 - 0.16;
     [
       [-lx, 0.08, -0.34],
@@ -3053,21 +3179,19 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const baseFrame = new THREE.Mesh(new THREE.BoxGeometry(width, 0.22, 0.92), fabricMat);
     baseFrame.position.set(0, 0.27, 0);
-    baseFrame.castShadow = true;
-    baseFrame.receiveShadow = true;
     sofa.add(baseFrame);
     hitboxes.push(baseFrame);
 
     const backFrame = new THREE.Mesh(new THREE.BoxGeometry(width, 0.68, 0.22), fabricMat);
     backFrame.position.set(0, 0.64, 0.35);
-    backFrame.castShadow = true;
     sofa.add(backFrame);
     hitboxes.push(backFrame);
 
     const armW = 0.24;
-    const armL = new THREE.Mesh(new THREE.BoxGeometry(armW, 0.48, 0.92), fabricMat);
+    const armGeo = new THREE.BoxGeometry(armW, 0.48, 0.92);
+    const armL = new THREE.Mesh(armGeo, fabricMat);
     armL.position.set(-width / 2 + armW / 2, 0.54, 0);
-    const armR = new THREE.Mesh(new THREE.BoxGeometry(armW, 0.48, 0.92), fabricMat);
+    const armR = new THREE.Mesh(armGeo, fabricMat);
     armR.position.set(width / 2 - armW / 2, 0.54, 0);
     sofa.add(armL, armR);
     hitboxes.push(armL, armR);
@@ -3075,18 +3199,19 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const innerW = width - armW * 2;
     const cushionCount = width > 2.2 ? 3 : 2;
     const cW = innerW / cushionCount - 0.025;
+    const seatGeo = new THREE.BoxGeometry(cW, 0.16, 0.72);
+    const backCushGeo = new THREE.BoxGeometry(cW, 0.46, 0.18);
 
     for (let i = 0; i < cushionCount; i++) {
       const cx = -innerW / 2 + (innerW / cushionCount) * (i + 0.5);
 
-      const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(cW, 0.16, 0.72), cushionMat);
+      const seatCushion = new THREE.Mesh(seatGeo, cushionMat);
       seatCushion.position.set(cx, 0.45, -0.07);
-      seatCushion.castShadow = true;
       sofa.add(seatCushion);
       hitboxes.push(seatCushion);
       accentMeshes.push(seatCushion);
 
-      const backCushion = new THREE.Mesh(new THREE.BoxGeometry(cW, 0.46, 0.18), cushionMat);
+      const backCushion = new THREE.Mesh(backCushGeo, cushionMat);
       backCushion.position.set(cx, 0.74, 0.2);
       backCushion.rotation.x = -0.1;
       sofa.add(backCushion);
@@ -3132,9 +3257,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     ctx.textBaseline = "middle";
     ctx.fillText(labelText, 128, 66);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    return configureTex(THREE, canvas);
   };
 
   const createBirthdayCake = (THREE, tex) => {
@@ -3143,14 +3266,15 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const flames = [];
 
     const plate = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.45, 0.03, 28),
+      new THREE.CylinderGeometry(0.42, 0.45, 0.03, 24),
       new THREE.MeshStandardMaterial({
         color: 0xf8fafc,
-        map: tex.metal,
-        bumpMap: tex.metal,
+        map: tex.metal.map,
+        bumpMap: tex.metal.bumpMap,
         bumpScale: 0.006,
-        roughness: 0.25,
-        metalness: 0.2
+        roughness: 0.2,
+        metalness: 0.35,
+        envMap: tex.envMap
       })
     );
     plate.position.y = 0.015;
@@ -3158,11 +3282,11 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     hitboxes.push(plate);
 
     const sponge = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.34, 0.35, 0.2, 28),
+      new THREE.CylinderGeometry(0.34, 0.35, 0.2, 24),
       new THREE.MeshStandardMaterial({
         color: 0x7c2d12,
-        map: tex.darkWood,
-        bumpMap: tex.darkWood,
+        map: tex.darkWood.map,
+        bumpMap: tex.darkWood.bumpMap,
         bumpScale: 0.02,
         roughness: 0.78
       })
@@ -3172,12 +3296,12 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     hitboxes.push(sponge);
 
     const frosting = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.355, 0.365, 0.06, 28),
+      new THREE.CylinderGeometry(0.355, 0.365, 0.06, 24),
       new THREE.MeshStandardMaterial({
-        map: tex.frosting,
-        bumpMap: tex.frosting,
-        bumpScale: 0.018,
-        roughness: 0.42
+        map: tex.frosting.map,
+        bumpMap: tex.frosting.bumpMap,
+        bumpScale: 0.02,
+        roughness: 0.4
       })
     );
     frosting.position.y = 0.23;
@@ -3193,25 +3317,24 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     cake.add(badge);
     hitboxes.push(badge);
 
+    const candleGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.14, 10);
+    const candleMat = new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      map: tex.pillowWarm.map,
+      bumpMap: tex.pillowWarm.bumpMap,
+      bumpScale: 0.01,
+      roughness: 0.4
+    });
+    const flameGeo = new THREE.ConeGeometry(0.026, 0.075, 10);
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+
     [-0.08, 0.08].forEach((cx) => {
-      const candle = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.022, 0.022, 0.14, 12),
-        new THREE.MeshStandardMaterial({
-          color: 0xf43f5e,
-          map: tex.pillowWarm,
-          bumpMap: tex.pillowWarm,
-          bumpScale: 0.01,
-          roughness: 0.4
-        })
-      );
+      const candle = new THREE.Mesh(candleGeo, candleMat);
       candle.position.set(cx, 0.32, 0);
       cake.add(candle);
       hitboxes.push(candle);
 
-      const flame = new THREE.Mesh(
-        new THREE.ConeGeometry(0.026, 0.075, 12),
-        new THREE.MeshBasicMaterial({ color: 0xffd166 })
-      );
+      const flame = new THREE.Mesh(flameGeo, flameMat);
       flame.position.set(cx, 0.425, 0);
       flame.visible = false;
       cake.add(flame);
@@ -3228,7 +3351,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     return cake;
   };
 
-  const createTurntable = (THREE, woodMat, metalMat) => {
+  const createTurntable = (THREE, woodMat, metalMat, envMap) => {
     const group = new THREE.Group();
     const hitboxes = [];
 
@@ -3238,7 +3361,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     hitboxes.push(base);
 
     const platter = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.22, 0.025, 28),
+      new THREE.CylinderGeometry(0.22, 0.22, 0.025, 24),
       metalMat
     );
     platter.position.set(-0.07, 0.1, 0);
@@ -3247,14 +3370,14 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.turntablePlatter = platter;
 
     const vinyl = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.2, 0.2, 0.008, 28),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.24, metalness: 0.15 })
+      new THREE.CylinderGeometry(0.2, 0.2, 0.008, 24),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.22, metalness: 0.35, envMap })
     );
     vinyl.position.y = 0.016;
     platter.add(vinyl);
 
     const label = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.065, 0.065, 0.01, 20),
+      new THREE.CylinderGeometry(0.065, 0.065, 0.01, 18),
       new THREE.MeshBasicMaterial({ color: 0xf59e0b })
     );
     label.position.y = 0.018;
@@ -3270,9 +3393,10 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.turntableTonearm = tonearmPivot;
 
     state.turntableNotes = [];
+    const noteGeo = new THREE.SphereGeometry(0.024, 8, 8);
     for (let i = 0; i < 6; i++) {
       const note = new THREE.Mesh(
-        new THREE.SphereGeometry(0.024, 10, 10),
+        noteGeo,
         new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0 })
       );
       note.position.set(-0.07, 0.22, 0);
@@ -3312,52 +3436,50 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       new THREE.BoxGeometry(roomWidth, 0.2, roomDepth),
       new THREE.MeshStandardMaterial({
         color: 0x3b2212,
-        map: tex.darkWood,
-        bumpMap: tex.darkWood,
+        map: tex.darkWood.map,
+        bumpMap: tex.darkWood.bumpMap,
         bumpScale: 0.03,
         roughness: 0.85
       })
     );
     floorBase.position.set(0, -0.1, backZ + roomDepth / 2);
-    floorBase.receiveShadow = true;
     scene.add(floorBase);
 
     const plankMat = new THREE.MeshStandardMaterial({
-      map: tex.floorPlanks,
-      bumpMap: tex.floorPlanks,
+      map: tex.floorPlanks.map,
+      bumpMap: tex.floorPlanks.bumpMap,
       bumpScale: 0.045,
       roughness: 0.64
     });
+    const plankGeo = new THREE.BoxGeometry(0.98, 0.04, roomDepth);
     for (let i = -6; i <= 6; i++) {
-      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.04, roomDepth), plankMat);
+      const plank = new THREE.Mesh(plankGeo, plankMat);
       plank.position.set(i * 1.02, 0.01, backZ + roomDepth / 2);
-      plank.receiveShadow = true;
       scene.add(plank);
     }
 
     const rug = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.55, 3.65, 0.035, 42),
+      new THREE.CylinderGeometry(3.55, 3.65, 0.035, 36),
       new THREE.MeshStandardMaterial({
-        map: tex.rug,
-        bumpMap: tex.rug,
+        map: tex.rug.map,
+        bumpMap: tex.rug.bumpMap,
         bumpScale: 0.035,
         roughness: 0.92
       })
     );
     rug.position.set(0.1, 0.025, -2.55);
-    rug.receiveShadow = true;
     scene.add(rug);
 
     const wallMat = new THREE.MeshStandardMaterial({
-      map: tex.cabinLogs,
-      bumpMap: tex.cabinLogs,
+      map: tex.cabinLogs.map,
+      bumpMap: tex.cabinLogs.bumpMap,
       bumpScale: 0.06,
       color: 0xd9b398,
       roughness: 0.8
     });
     const postMat = new THREE.MeshStandardMaterial({
-      map: tex.darkWood,
-      bumpMap: tex.darkWood,
+      map: tex.darkWood.map,
+      bumpMap: tex.darkWood.bumpMap,
       bumpScale: 0.045,
       roughness: 0.86
     });
@@ -3366,30 +3488,34 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     backWall.position.set(0, 3.1, backZ);
     scene.add(backWall);
 
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 6.2, roomDepth), wallMat);
+    const sideWallGeo = new THREE.BoxGeometry(0.35, 6.2, roomDepth);
+    const leftWall = new THREE.Mesh(sideWallGeo, wallMat);
     leftWall.position.set(-roomWidth / 2, 3.1, backZ + roomDepth / 2);
     scene.add(leftWall);
 
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 6.2, roomDepth), wallMat);
+    const rightWall = new THREE.Mesh(sideWallGeo, wallMat);
     rightWall.position.set(roomWidth / 2, 3.1, backZ + roomDepth / 2);
     scene.add(rightWall);
 
     const backSkirting = new THREE.Mesh(new THREE.BoxGeometry(roomWidth, 0.24, 0.14), postMat);
     backSkirting.position.set(0, 0.12, backZ + 0.2);
-    const leftSkirting = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, roomDepth), postMat);
+    const sideSkirtGeo = new THREE.BoxGeometry(0.14, 0.24, roomDepth);
+    const leftSkirting = new THREE.Mesh(sideSkirtGeo, postMat);
     leftSkirting.position.set(-roomWidth / 2 + 0.2, 0.12, backZ + roomDepth / 2);
-    const rightSkirting = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, roomDepth), postMat);
+    const rightSkirting = new THREE.Mesh(sideSkirtGeo, postMat);
     rightSkirting.position.set(roomWidth / 2 - 0.2, 0.12, backZ + roomDepth / 2);
     scene.add(backSkirting, leftSkirting, rightSkirting);
 
+    const wallPostGeo = new THREE.BoxGeometry(0.26, 6.0, 0.26);
     [-5.5, -2.2, 2.2, 5.5].forEach((xPos) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.26, 6.0, 0.26), postMat);
+      const post = new THREE.Mesh(wallPostGeo, postMat);
       post.position.set(xPos, 3.0, backZ + 0.22);
       scene.add(post);
     });
 
+    const ceilBeamGeo = new THREE.BoxGeometry(roomWidth, 0.28, 0.32);
     [-6.5, -3.0, 0.5, 4.0].forEach((zPos) => {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(roomWidth, 0.28, 0.32), postMat);
+      const beam = new THREE.Mesh(ceilBeamGeo, postMat);
       beam.position.set(0, 5.75, zPos);
       scene.add(beam);
     });
@@ -3434,73 +3560,70 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(hearthGroup);
 
     const stoneMat = new THREE.MeshStandardMaterial({
-      map: tex.stone,
-      bumpMap: tex.stone,
+      map: tex.stone.map,
+      bumpMap: tex.stone.bumpMap,
       bumpScale: 0.085,
       color: 0x9fb0c7,
       roughness: 0.88
     });
     const darkStoneMat = new THREE.MeshStandardMaterial({
-      map: tex.stone,
-      bumpMap: tex.stone,
+      map: tex.stone.map,
+      bumpMap: tex.stone.bumpMap,
       bumpScale: 0.075,
       color: 0x64748b,
       roughness: 0.92
     });
     const ironMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      map: tex.metal,
-      bumpMap: tex.metal,
+      map: tex.metal.map,
+      bumpMap: tex.metal.bumpMap,
       bumpScale: 0.02,
-      metalness: 0.82,
-      roughness: 0.32
+      metalness: 0.84,
+      roughness: 0.3,
+      envMap: tex.envMap
     });
 
     state.fireplaceHitboxes = [];
 
     const hearthBase = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.26, 1.42), darkStoneMat);
     hearthBase.position.set(0, 0.13, 0.12);
-    hearthBase.receiveShadow = true;
     hearthGroup.add(hearthBase);
     state.fireplaceHitboxes.push(hearthBase);
 
-    const leftPillar = new THREE.Mesh(new THREE.BoxGeometry(0.98, 2.25, 1.04), stoneMat);
+    const pillarGeo = new THREE.BoxGeometry(0.98, 2.25, 1.04);
+    const leftPillar = new THREE.Mesh(pillarGeo, stoneMat);
     leftPillar.position.set(-1.16, 1.35, 0);
-    leftPillar.castShadow = true;
     hearthGroup.add(leftPillar);
     state.fireplaceHitboxes.push(leftPillar);
 
-    const rightPillar = new THREE.Mesh(new THREE.BoxGeometry(0.98, 2.25, 1.04), stoneMat);
+    const rightPillar = new THREE.Mesh(pillarGeo, stoneMat);
     rightPillar.position.set(1.16, 1.35, 0);
-    rightPillar.castShadow = true;
     hearthGroup.add(rightPillar);
     state.fireplaceHitboxes.push(rightPillar);
 
     const hood = new THREE.Mesh(new THREE.BoxGeometry(3.5, 2.5, 1.08), stoneMat);
     hood.position.set(0, 3.65, -0.05);
-    hood.castShadow = true;
     hearthGroup.add(hood);
     state.fireplaceHitboxes.push(hood);
 
     const mantel = new THREE.Mesh(new THREE.BoxGeometry(4.32, 0.26, 1.48), postMat);
     mantel.position.set(0, 2.5, 0.08);
-    mantel.castShadow = true;
     hearthGroup.add(mantel);
     state.fireplaceHitboxes.push(mantel);
 
+    const holderGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.06, 12);
+    const waxGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.28, 12);
+    const waxMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      map: tex.frosting.map,
+      bumpMap: tex.frosting.bumpMap,
+      bumpScale: 0.01,
+      roughness: 0.5
+    });
     [-1.45, 1.45].forEach((vx) => {
-      const candleHolder = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.06, 14), ironMat);
+      const candleHolder = new THREE.Mesh(holderGeo, ironMat);
       candleHolder.position.set(vx, 2.66, 0.25);
-      const wax = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.075, 0.075, 0.28, 14),
-        new THREE.MeshStandardMaterial({
-          color: 0xfef3c7,
-          map: tex.frosting,
-          bumpMap: tex.frosting,
-          bumpScale: 0.01,
-          roughness: 0.5
-        })
-      );
+      const wax = new THREE.Mesh(waxGeo, waxMat);
       wax.position.set(vx, 2.83, 0.25);
       hearthGroup.add(candleHolder, wax);
       state.fireplaceHitboxes.push(candleHolder, wax);
@@ -3517,7 +3640,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     ];
 
     fireplaceBalloonSpecs.forEach((b) => {
-      const balloon = createBalloonMesh(THREE, b.c, b.s, tex.sofaMain);
+      const balloon = createBalloonMesh(THREE, b.c, b.s, tex.sofaMain, tex.envMap);
       balloon.position.set(b.x, b.y, b.z);
       balloon.userData = { baseY: b.y, phase: b.ph, amp: 0.045 };
       hearthGroup.add(balloon);
@@ -3537,7 +3660,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     ];
 
     roomBalloonSpecs.forEach((b) => {
-      const balloon = createBalloonMesh(THREE, b.c, b.s, tex.sofaMain);
+      const balloon = createBalloonMesh(THREE, b.c, b.s, tex.sofaMain, tex.envMap);
       balloon.position.set(b.x, b.y, b.z);
       balloon.userData = { baseY: b.y, phase: b.ph, amp: 0.055 };
       scene.add(balloon);
@@ -3552,15 +3675,17 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     hearthGroup.add(innerChamber);
     state.fireplaceHitboxes.push(innerChamber);
 
-    const grateTop = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.04, 0.04), ironMat);
+    const grateGeo = new THREE.BoxGeometry(1.42, 0.04, 0.04);
+    const grateTop = new THREE.Mesh(grateGeo, ironMat);
     grateTop.position.set(0, 0.92, 0.36);
-    const grateBot = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.04, 0.04), ironMat);
+    const grateBot = new THREE.Mesh(grateGeo, ironMat);
     grateBot.position.set(0, 0.34, 0.36);
     hearthGroup.add(grateTop, grateBot);
     state.fireplaceHitboxes.push(grateTop, grateBot);
 
+    const barGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.6, 6);
     for (let bx = -0.62; bx <= 0.62; bx += 0.206) {
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.6, 8), ironMat);
+      const bar = new THREE.Mesh(barGeo, ironMat);
       bar.position.set(bx, 0.63, 0.36);
       hearthGroup.add(bar);
       state.fireplaceHitboxes.push(bar);
@@ -3568,7 +3693,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const embers = new THREE.Mesh(
       new THREE.BoxGeometry(1.12, 0.14, 0.52),
-      new THREE.MeshBasicMaterial({ color: 0x26211d })
+      new THREE.MeshStandardMaterial({ color: 0x26211d, roughness: 0.9 })
     );
     embers.position.set(0, 0.3, 0.08);
     hearthGroup.add(embers);
@@ -3576,16 +3701,16 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.fireplaceHitboxes.push(embers);
 
     const logMat = new THREE.MeshStandardMaterial({
-      map: tex.darkWood,
-      bumpMap: tex.darkWood,
+      map: tex.darkWood.map,
+      bumpMap: tex.darkWood.bumpMap,
       bumpScale: 0.04,
       roughness: 0.9
     });
-    const logA = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.95, 10), logMat);
+    const logA = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.95, 8), logMat);
     logA.rotation.z = Math.PI / 2.4;
     logA.rotation.y = 0.35;
     logA.position.set(-0.1, 0.42, 0.12);
-    const logB = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.9, 10), logMat);
+    const logB = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.9, 8), logMat);
     logB.rotation.z = -Math.PI / 2.5;
     logB.rotation.y = -0.3;
     logB.position.set(0.12, 0.44, 0.14);
@@ -3594,10 +3719,11 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const firewoodStack = new THREE.Group();
     firewoodStack.position.set(2.25, 0.26, 0.25);
+    const stackLogGeo = new THREE.CylinderGeometry(0.075, 0.08, 0.52, 8);
+    stackLogGeo.rotateX(Math.PI / 2);
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < 4 - r; c++) {
-        const fw = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.08, 0.52, 8), logMat);
-        fw.rotation.x = Math.PI / 2;
+        const fw = new THREE.Mesh(stackLogGeo, logMat);
         fw.position.set(c * 0.16 + r * 0.08, r * 0.13 + 0.07, 0);
         firewoodStack.add(fw);
         state.fireplaceHitboxes.push(fw);
@@ -3606,6 +3732,14 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     hearthGroup.add(firewoodStack);
 
     state.fireFlames = [];
+    const sharedFlameMat = new THREE.MeshBasicMaterial({
+      map: tex.flame,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
     const flameConfigs = [
       { x: -0.26, z: 0.12, w: 0.56, h: 0.92, phase: 0.2 },
       { x: 0.0, z: 0.17, w: 0.72, h: 1.15, phase: 1.4 },
@@ -3620,17 +3754,9 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       flameCluster.visible = false;
       flameCluster.userData = { phase: fc.phase };
 
-      const flameMat = new THREE.MeshBasicMaterial({
-        map: tex.flame,
-        transparent: true,
-        opacity: 0.96,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide
-      });
-
-      const planeA = new THREE.Mesh(new THREE.PlaneGeometry(fc.w, fc.h), flameMat);
-      const planeB = new THREE.Mesh(new THREE.PlaneGeometry(fc.w, fc.h), flameMat);
+      const planeGeo = new THREE.PlaneGeometry(fc.w, fc.h);
+      const planeA = new THREE.Mesh(planeGeo, sharedFlameMat);
+      const planeB = new THREE.Mesh(planeGeo, sharedFlameMat);
       planeB.rotation.y = Math.PI / 2.4;
 
       flameCluster.add(planeA, planeB);
@@ -3639,8 +3765,8 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     });
 
     state.fireSparks = [];
-    const sparkGeo = new THREE.SphereGeometry(0.032, 6, 6);
-    for (let i = 0; i < 18; i++) {
+    const sparkGeo = new THREE.SphereGeometry(0.032, 5, 5);
+    for (let i = 0; i < 16; i++) {
       const spark = new THREE.Mesh(
         sparkGeo,
         new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.9 })
@@ -3660,36 +3786,37 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     scene.add(furnitureGroup);
 
     const sofaFabricMat = new THREE.MeshStandardMaterial({
-      map: tex.sofaMain,
-      bumpMap: tex.sofaMain,
+      map: tex.sofaMain.map,
+      bumpMap: tex.sofaMain.bumpMap,
       bumpScale: 0.025,
       roughness: 0.85
     });
     const sofaCushionMat = new THREE.MeshStandardMaterial({
-      map: tex.sofaAccent,
-      bumpMap: tex.sofaAccent,
+      map: tex.sofaAccent.map,
+      bumpMap: tex.sofaAccent.bumpMap,
       bumpScale: 0.025,
       roughness: 0.82
     });
     const pillowWarmMat = new THREE.MeshStandardMaterial({
-      map: tex.pillowWarm,
-      bumpMap: tex.pillowWarm,
+      map: tex.pillowWarm.map,
+      bumpMap: tex.pillowWarm.bumpMap,
       bumpScale: 0.025,
       roughness: 0.8
     });
     const woodTableMat = new THREE.MeshStandardMaterial({
-      map: tex.furnitureWood,
-      bumpMap: tex.furnitureWood,
+      map: tex.furnitureWood.map,
+      bumpMap: tex.furnitureWood.bumpMap,
       bumpScale: 0.04,
       roughness: 0.56
     });
     const metalMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      map: tex.metal,
-      bumpMap: tex.metal,
+      map: tex.metal.map,
+      bumpMap: tex.metal.bumpMap,
       bumpScale: 0.018,
-      metalness: 0.78,
-      roughness: 0.32
+      metalness: 0.82,
+      roughness: 0.3,
+      envMap: tex.envMap
     });
 
     state.sofaHitboxes = [];
@@ -3729,14 +3856,13 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.08, 1.05), woodTableMat);
     tableTop.position.y = 0.48;
-    tableTop.castShadow = true;
-    tableTop.receiveShadow = true;
     emptyTable.add(tableTop);
 
     const tableApron = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.08, 0.88), woodTableMat);
     tableApron.position.y = 0.41;
     emptyTable.add(tableApron);
 
+    const legGeo = new THREE.BoxGeometry(0.085, 0.48, 0.085);
     const legOffsets = [
       [-0.82, 0.24, -0.42],
       [0.82, 0.24, -0.42],
@@ -3744,13 +3870,13 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       [0.82, 0.24, 0.42]
     ];
     legOffsets.forEach(([lx, ly, lz]) => {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.48, 0.085), woodTableMat);
+      const leg = new THREE.Mesh(legGeo, woodTableMat);
       leg.position.set(lx, ly, lz);
       emptyTable.add(leg);
     });
     furnitureGroup.add(emptyTable);
 
-    const lighterGroup = createLighterGroup(THREE, metalMat, tex.metal);
+    const lighterGroup = createLighterGroup(THREE, metalMat, tex.metal, tex.envMap);
     lighterGroup.position.set(-1.92, 0.02, -0.78);
     lighterGroup.rotation.y = 0.65;
     scene.add(lighterGroup);
@@ -3758,7 +3884,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.lighterHitboxes = lighterGroup.userData.hitboxes;
     state.lighterHomePos = new THREE.Vector3(-1.92, 0.02, -0.78);
 
-    const turntableGroup = createTurntable(THREE, woodTableMat, metalMat);
+    const turntableGroup = createTurntable(THREE, woodTableMat, metalMat, tex.envMap);
     turntableGroup.position.set(-1.35, 0.57, -3.55);
     turntableGroup.rotation.y = 0.40;
     furnitureGroup.add(turntableGroup);
@@ -3817,20 +3943,20 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const floorLamp = new THREE.Group();
     floorLamp.position.set(-1.65, 0, -0.55);
 
-    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.05, 18), metalMat);
+    const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.05, 16), metalMat);
     lampBase.position.y = 0.025;
     floorLamp.add(lampBase);
 
-    const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.08, 12), metalMat);
+    const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.08, 10), metalMat);
     lampPole.position.y = 1.06;
     floorLamp.add(lampPole);
 
     const lampShade = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.42, 0.44, 24, 1, true),
+      new THREE.CylinderGeometry(0.24, 0.42, 0.44, 20, 1, true),
       new THREE.MeshStandardMaterial({
         color: 0xffe5a3,
-        map: tex.pillowWarm,
-        bumpMap: tex.pillowWarm,
+        map: tex.pillowWarm.map,
+        bumpMap: tex.pillowWarm.bumpMap,
         bumpScale: 0.015,
         emissive: 0xffb703,
         emissiveIntensity: 0.35,
@@ -3840,10 +3966,10 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     lampShade.position.y = 2.1;
     floorLamp.add(lampShade);
 
-    const lampRimTop = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.012, 8, 24), metalMat);
+    const lampRimTop = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.012, 8, 20), metalMat);
     lampRimTop.rotation.x = Math.PI / 2;
     lampRimTop.position.y = 2.32;
-    const lampRimBot = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.012, 8, 24), metalMat);
+    const lampRimBot = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.012, 8, 20), metalMat);
     lampRimBot.rotation.x = Math.PI / 2;
     lampRimBot.position.y = 1.88;
     floorLamp.add(lampRimTop, lampRimBot);
@@ -3903,41 +4029,32 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     };
   };
 
-  const projectPointerToFloor = (clientX, clientY, targetY = 0.02) => {
-    if (!state.THREE || !state.camera) return null;
-    const ndc = getNormalizedPointer(clientX, clientY);
-    state.pointer.set(ndc.x, ndc.y);
-    state.raycaster.setFromCamera(state.pointer, state.camera);
-    const plane = new state.THREE.Plane(new state.THREE.Vector3(0, 1, 0), -targetY);
-    const hitPoint = new state.THREE.Vector3();
-    const ok = state.raycaster.ray.intersectPlane(plane, hitPoint);
-    if (!ok) return null;
-    hitPoint.x = Math.max(-6.2, Math.min(6.2, hitPoint.x));
-    hitPoint.z = Math.max(-6.6, Math.min(4.8, hitPoint.z));
-    hitPoint.y = targetY;
-    return hitPoint;
-  };
-
   const spawnConfettiBurst = (clientX, clientY) => {
     if (!state.THREE || !state.camera || !canRunAnimation()) return;
     const THREE = state.THREE;
     const activeScene = state.viewMode === "interior" ? state.interiorScene : state.exteriorScene;
     if (!activeScene) return;
 
-    const ndc = getNormalizedPointer(clientX, clientY);
-    const vec = new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(state.camera);
-    const dir = vec.sub(state.camera.position).normalize();
-    const spawnPos = state.camera.position.clone().add(dir.multiplyScalar(5.5));
+    if (!state.confettiSharedGeo) {
+      state.confettiSharedGeo = new THREE.PlaneGeometry(0.15, 0.085);
+      state.confettiSharedMats = state.theme.confettiColors.map(
+        (colorHex) => new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide })
+      );
+    }
 
-    const colors = state.theme.confettiColors;
-    const count = 36;
+    const ndc = getNormalizedPointer(clientX, clientY);
+    state.scratch.vecA.set(ndc.x, ndc.y, 0.5).unproject(state.camera);
+    state.scratch.vecA.sub(state.camera.position).normalize();
+    state.scratch.vecB.copy(state.camera.position).addScaledVector(state.scratch.vecA, 5.5);
+
+    const count = isLowPowerDevice() ? 22 : 34;
 
     for (let i = 0; i < count; i++) {
-      const colorHex = colors[i % colors.length];
-      const geo = new THREE.PlaneGeometry(0.15, 0.085);
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide });
-      const piece = new THREE.Mesh(geo, mat);
-      piece.position.copy(spawnPos);
+      const piece = new THREE.Mesh(
+        state.confettiSharedGeo,
+        state.confettiSharedMats[i % state.confettiSharedMats.length]
+      );
+      piece.position.copy(state.scratch.vecB);
 
       const angle = Math.random() * Math.PI * 2;
       const speed = 1.6 + Math.random() * 3.8;
@@ -3958,7 +4075,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     }
   };
 
-// ============================================
+  // ============================================
   // Lógica de interacción de enigmas
   // ============================================
   const handleSaturnClick = () => {
@@ -4262,6 +4379,20 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     state.camera.lookAt(m.exteriorLookAt.x, m.exteriorLookAt.y, m.exteriorLookAt.z);
   };
 
+  const calibrateAdaptiveResolution = (dt) => {
+    if (state.perf.calibrated || !state.renderer) return;
+    state.perf.frames += 1;
+    state.perf.accumTime += dt;
+    if (state.perf.accumTime >= 1.2) {
+      const avgFps = state.perf.frames / state.perf.accumTime;
+      if (avgFps < 36 && state.perf.currentDpr > 0.9) {
+        state.perf.currentDpr = Math.max(0.9, state.perf.currentDpr * 0.78);
+        state.renderer.setPixelRatio(state.perf.currentDpr);
+      }
+      state.perf.calibrated = true;
+    }
+  };
+
   const animateThree = () => {
     state.rafId = requestAnimationFrame(animateThree);
     if (!state.renderer || !state.camera || !state.clock) return;
@@ -4270,9 +4401,13 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const elapsed = state.clock.getElapsedTime();
     const active = canRunAnimation();
 
+    if (active) calibrateAdaptiveResolution(dt);
+
     if (state.signPivot) {
       const diff = state.signTargetRotY - state.signPivot.rotation.y;
-      state.signPivot.rotation.y += diff * Math.min(1, dt * 7.5);
+      if (Math.abs(diff) > 0.001) {
+        state.signPivot.rotation.y += diff * Math.min(1, dt * 7.5);
+      }
       if (active) {
         state.signPivot.rotation.z = Math.sin(elapsed * 2.2) * 0.035;
       }
@@ -4294,8 +4429,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       }
       if (p.userData.life >= p.userData.maxLife) {
         p.userData.scene.remove(p);
-        p.geometry.dispose();
-        p.material.dispose();
         state.confettiParticles.splice(i, 1);
       }
     }
@@ -4316,33 +4449,33 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
           state.starsMaterial.opacity = 0.82 + Math.sin(elapsed * 1.8) * 0.14;
         }
 
-        state.planets.forEach((pl) => {
+        for (let i = 0; i < state.planets.length; i++) {
+          const pl = state.planets[i];
           pl.rotation.y += (pl.userData.rotSpeed || 0.25) * dt;
-        });
+        }
 
-        state.comets.forEach((c) => {
+        for (let i = 0; i < state.comets.length; i++) {
+          const c = state.comets[i];
           const u = c.userData;
           const progress = ((elapsed * u.speed) + u.phase) % 1;
-          const x = u.startX + (u.endX - u.startX) * progress;
-          const y = u.startY + (u.endY - u.startY) * progress;
-          const z = u.startZ + (u.endZ - u.startZ) * progress;
-          c.position.set(x, y, z);
+          c.position.set(
+            u.startX + (u.endX - u.startX) * progress,
+            u.startY + (u.endY - u.startY) * progress,
+            u.startZ + (u.endZ - u.startZ) * progress
+          );
 
-          // Vector dirección real en 3D (hacia dónde cae el cometa)
-          const dir = new state.THREE.Vector3(
+          state.scratch.vecA.set(
             u.endX - u.startX,
             u.endY - u.startY,
             u.endZ - u.startZ
           ).normalize();
 
-          // Alinear el eje +X del cometa (donde está la cabeza) con la dirección de caída
-          c.quaternion.setFromUnitVectors(new state.THREE.Vector3(1, 0, 0), dir);
+          c.quaternion.setFromUnitVectors(state.scratch.xAxis, state.scratch.vecA);
 
-          // Aparición y desvanecimiento suave en los extremos del cielo
           const fade = Math.sin(progress * Math.PI);
           c.visible = progress > 0.01 && progress < 0.99;
           c.scale.setScalar(0.75 + fade * 0.35);
-        });
+        }
 
         if (state.auroraMesh) {
           state.auroraMesh.position.x = -4 + Math.sin(elapsed * 0.35) * 3.5;
@@ -4353,32 +4486,36 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
         if (state.snowSystem) {
           const pos = state.snowSystem.geometry.attributes.position;
+          const arr = pos.array;
           const speeds = state.snowSystem.geometry.userData.speeds;
-          for (let i = 0; i < pos.count; i++) {
-            let y = pos.getY(i) - speeds[i] * dt * 1.4;
-            let x = pos.getX(i) + Math.sin(elapsed + i) * dt * 0.25;
+          const fallStep = dt * 1.4;
+          const driftStep = dt * 0.25;
+          for (let i = 0; i < speeds.length; i++) {
+            const idx = i * 3;
+            let y = arr[idx + 1] - speeds[i] * fallStep;
             if (y < 0) y = 24;
-            pos.setY(i, y);
-            pos.setX(i, x);
+            arr[idx + 1] = y;
+            arr[idx] += Math.sin(elapsed + i) * driftStep;
           }
           pos.needsUpdate = true;
         }
 
         if (state.smokeParticles.length) {
-          state.smokeParticles.forEach((puff) => {
+          for (let i = 0; i < state.smokeParticles.length; i++) {
+            const puff = state.smokeParticles[i];
             const cycle = (elapsed * 0.45 + puff.userData.offset) % 1;
             puff.position.y = 5.75 + cycle * 3.8;
             puff.position.x = 1.65 + Math.sin(elapsed * 1.5 + puff.userData.offset) * 0.45 + cycle * 0.6;
             puff.scale.setScalar(0.7 + cycle * 1.8);
             puff.material.opacity = (1 - cycle) * 0.38;
-          });
+          }
         }
       }
 
       if (state.viewMode === "exterior" && state.cameraFocus.active && state.cameraFocus.pos && state.cameraFocus.lookAt) {
         state.camera.position.lerp(state.cameraFocus.pos, Math.min(1, dt * 5.0));
         state.camera.lookAt(state.cameraFocus.lookAt);
-        if (state.camera.position.distanceTo(state.cameraFocus.pos) < 0.03) {
+        if (state.camera.position.distanceToSquared(state.cameraFocus.pos) < 0.001) {
           state.camera.position.copy(state.cameraFocus.pos);
           state.camera.lookAt(state.cameraFocus.lookAt);
           state.cameraFocus.active = false;
@@ -4391,9 +4528,9 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
         const t = state.transitionProgress;
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 
-        const startPos = new state.THREE.Vector3(m.exteriorPos.x, m.exteriorPos.y, m.exteriorPos.z);
-        const endPos = new state.THREE.Vector3(-0.85, 1.45, -1.25);
-        state.camera.position.lerpVectors(startPos, endPos, ease);
+        state.scratch.vecA.set(m.exteriorPos.x, m.exteriorPos.y, m.exteriorPos.z);
+        state.scratch.vecB.set(-0.85, 1.45, -1.25);
+        state.camera.position.lerpVectors(state.scratch.vecA, state.scratch.vecB, ease);
 
         const baseLookY = m.exteriorLookAt.y;
         const lookY = t < 0.45
@@ -4433,7 +4570,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       if (state.cameraFocus.active && state.cameraFocus.pos && state.cameraFocus.lookAt) {
         state.camera.position.lerp(state.cameraFocus.pos, Math.min(1, dt * 5.0));
         state.camera.lookAt(state.cameraFocus.lookAt);
-        if (state.camera.position.distanceTo(state.cameraFocus.pos) < 0.03) {
+        if (state.camera.position.distanceToSquared(state.cameraFocus.pos) < 0.001) {
           state.camera.position.copy(state.cameraFocus.pos);
           state.camera.lookAt(state.cameraFocus.lookAt);
           state.cameraFocus.active = false;
@@ -4441,21 +4578,23 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       }
 
       if (active) {
-        state.birthdayBalloons.forEach((b) => {
+        for (let i = 0; i < state.birthdayBalloons.length; i++) {
+          const b = state.birthdayBalloons[i];
           const u = b.userData;
           b.position.y = u.baseY + Math.sin(elapsed * 2.1 + u.phase) * u.amp;
           b.rotation.z = Math.sin(elapsed * 1.5 + u.phase) * 0.05;
-        });
+        }
 
         if (state.quest.sofaSolved && state.sofaGlowLight) {
           state.sofaGlowLight.intensity = 3.6 + Math.sin(elapsed * 6.5) * 0.9;
         }
 
         if (state.quest.cakeCandlesLit) {
-          state.cakeCandleFlames.forEach((fl, idx) => {
+          for (let idx = 0; idx < state.cakeCandleFlames.length; idx++) {
+            const fl = state.cakeCandleFlames[idx];
             fl.scale.set(1, 0.85 + Math.sin(elapsed * 19 + idx * 1.7) * 0.22, 1);
             fl.rotation.z = Math.cos(elapsed * 13 + idx) * 0.08;
-          });
+          }
           if (state.cakeCandleLight) {
             state.cakeCandleLight.intensity = 2.2 + Math.sin(elapsed * 16) * 0.45;
           }
@@ -4473,13 +4612,15 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
           state.tvScreenMat.color.setHSL(0.55 + Math.sin(elapsed * 0.7) * 0.06, 0.85, 0.55 + pulse * 0.12);
         }
         if (state.quest.fireplaceLit) {
-          state.fireFlames.forEach((f) => {
+          for (let i = 0; i < state.fireFlames.length; i++) {
+            const f = state.fireFlames[i];
             const flicker = 0.85 + Math.sin(elapsed * 17 + f.userData.phase) * 0.24;
             const sway = Math.cos(elapsed * 11 + f.userData.phase) * 0.06;
             f.scale.set(1, flicker, 1);
             f.rotation.z = sway;
-          });
-          state.fireSparks.forEach((sp) => {
+          }
+          for (let i = 0; i < state.fireSparks.length; i++) {
+            const sp = state.fireSparks[i];
             const cycle = (elapsed * 0.65 + sp.userData.offset) % 1;
             sp.position.set(
               sp.userData.xSpread + Math.sin(elapsed * 4 + sp.userData.offset) * 0.15,
@@ -4488,7 +4629,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
             );
             sp.material.opacity = (1 - cycle) * 0.95;
             sp.scale.setScalar(1 - cycle * 0.6);
-          });
+          }
         }
 
         if (state.quest.turntableOn) {
@@ -4498,7 +4639,8 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
           if (state.turntableTonearm) {
             state.turntableTonearm.rotation.y = -0.35 + Math.sin(elapsed * 1.4) * 0.03;
           }
-          state.turntableNotes.forEach((note) => {
+          for (let i = 0; i < state.turntableNotes.length; i++) {
+            const note = state.turntableNotes[i];
             const cycle = (elapsed * 0.75 + note.userData.offset) % 1;
             note.position.set(
               -0.07 + note.userData.xSpread + Math.sin(elapsed * 3 + note.userData.offset) * 0.06,
@@ -4507,7 +4649,7 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
             );
             note.material.opacity = (1 - cycle) * 0.9;
             note.scale.setScalar(0.7 + cycle * 0.5);
-          });
+          }
         }
       }
       state.renderer.render(state.interiorScene, state.camera);
@@ -4519,6 +4661,13 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     const THREE = await loadThreeJs();
     state.THREE = THREE;
 
+    state.scratch.vecA = new THREE.Vector3();
+    state.scratch.vecB = new THREE.Vector3();
+    state.scratch.vecC = new THREE.Vector3();
+    state.scratch.quat = new THREE.Quaternion();
+    state.scratch.xAxis = new THREE.Vector3(1, 0, 0);
+    state.scratch.dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55);
+
     const container = document.createElement("div");
     container.id = CONTAINER_ID;
     document.body.prepend(container);
@@ -4529,10 +4678,22 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     document.body.appendChild(fade);
     state.fadeEl = fade;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const lowPower = isLowPowerDevice();
+    const initialDpr = Math.min(window.devicePixelRatio || 1, lowPower ? 1.4 : 1.85);
+    state.perf.currentDpr = initialDpr;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !lowPower,
+      powerPreference: "high-performance",
+      stencil: false,
+      depth: true
+    });
+    renderer.setPixelRatio(initialDpr);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = false;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
     container.appendChild(renderer.domElement);
     state.renderer = renderer;
 
@@ -4554,21 +4715,26 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
 
     syncOpenState();
 
+    let resizeRaf = null;
     const onResize = () => {
-      if (!state.renderer || !state.camera) return;
-      state.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      state.renderer.setSize(window.innerWidth, window.innerHeight);
-      if (!state.cameraFocus.active) {
-        applyCameraForCurrentMode();
-      } else {
-        state.camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-        state.camera.updateProjectionMatrix();
-      }
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        if (!state.renderer || !state.camera) return;
+        const cap = Math.min(window.devicePixelRatio || 1, isLowPowerDevice() ? 1.4 : 1.85);
+        state.perf.currentDpr = cap;
+        state.renderer.setPixelRatio(cap);
+        state.renderer.setSize(window.innerWidth, window.innerHeight);
+        if (!state.cameraFocus.active) {
+          applyCameraForCurrentMode();
+        } else {
+          state.camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+          state.camera.updateProjectionMatrix();
+        }
+      });
     };
     window.addEventListener("resize", onResize, { passive: true });
     window.addEventListener("orientationchange", () => setTimeout(onResize, 120), { passive: true });
 
-    // Libera la captura de puntero de forma segura
     const releasePointerCaptureSafe = (pointerId) => {
       if (pointerId !== undefined) {
         try {
@@ -4580,7 +4746,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
     };
 
     container.addEventListener("pointerdown", (e) => {
-      // Ignorar clic derecho o secundario
       if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
 
       const ndc = getNormalizedPointer(e.clientX, e.clientY);
@@ -4601,19 +4766,16 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
           return;
         }
       } else if (state.viewMode === "interior") {
-        // 1. Chimenea (siempre prioritaria)
         if (state.fireplaceHitboxes.length && state.raycaster.intersectObjects(state.fireplaceHitboxes, false).length > 0) {
           handleFireplaceClick();
           return;
         }
 
-        // 2. Bloqueo por frío si la chimenea sigue apagada
         if (!state.quest.fireplaceLit) {
           showToast(CONTENT.toasts.coldCabinExitHint);
           return;
         }
 
-        // 3. Encendedor (solo activo tras resolver el acertijo de la corona del sofá)
         if (state.lighterHitboxes.length && state.raycaster.intersectObjects(state.lighterHitboxes, false).length > 0) {
           if (!state.quest.sofaSolved) {
             return;
@@ -4628,7 +4790,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
           }
         }
 
-        // 4. Resto de elementos interactivos de la cabaña
         if (state.tvHitboxes.length && state.raycaster.intersectObjects(state.tvHitboxes, false).length > 0) {
           handleTvClick();
           return;
@@ -4654,7 +4815,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       if (!state.draggingLighter || state.viewMode !== "interior") return;
       if (!state.lighterGroup || !state.cakeGroup) return;
 
-      // Acotar el puntero dentro de un margen seguro de pantalla [-0.88, 0.88]
       const rawNdc = getNormalizedPointer(e.clientX, e.clientY);
       const clampedX = THREE.MathUtils.clamp(rawNdc.x, -0.88, 0.88);
       const clampedY = THREE.MathUtils.clamp(rawNdc.y, -0.85, 0.85);
@@ -4662,14 +4822,12 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       state.pointer.set(clampedX, clampedY);
       state.raycaster.setFromCamera(state.pointer, state.camera);
 
-      const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55);
-      const floorPt = new THREE.Vector3();
-      if (!state.raycaster.ray.intersectPlane(dragPlane, floorPt)) return;
+      if (!state.raycaster.ray.intersectPlane(state.scratch.dragPlane, state.scratch.vecA)) return;
 
       state.lighterGroup.position.set(
-        THREE.MathUtils.clamp(floorPt.x, -3.8, 3.4),
+        THREE.MathUtils.clamp(state.scratch.vecA.x, -3.8, 3.4),
         0.55,
-        THREE.MathUtils.clamp(floorPt.z, -5.2, 0.6)
+        THREE.MathUtils.clamp(state.scratch.vecA.z, -5.2, 0.6)
       );
 
       const cakeX = state.cakeGroup.position.x;
@@ -4679,7 +4837,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
         state.lighterGroup.position.z - cakeZ
       );
 
-      // Si llega hasta las velas mientras arrastra, abre el modal para encenderlas
       if (distToCake < 0.55 && state.quest.sofaSolved && !state.quest.cakeCandlesLit) {
         state.draggingLighter = false;
         releasePointerCaptureSafe(e.pointerId);
@@ -4693,7 +4850,6 @@ const createPlanetTexture = (THREE, baseHex, bandHex, spotHex) => {
       state.draggingLighter = false;
       releasePointerCaptureSafe(e.pointerId);
 
-      // Si lo suelta antes de llegar a las velas, se esconde en otro sitio y avisa
       hideLighterInNewSpot();
       showToast(CONTENT.toasts.lighterHidAgain);
     };
