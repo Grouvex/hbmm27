@@ -4,7 +4,7 @@
 <link rel="icon" href="https://raw.githubusercontent.com/Ecosistema-de-Grouvex-Studios/esistema.grouvex.github.io/refs/heads/main/imagen/sede/Grouvex%20Studios%20Logo.png" type="image/x-icon">
 <script>
 (() => {
-  const STORAGE_KEY = "newyear_system_motion_v1";
+  const STORAGE_KEY = "newyear_system_motion_v2";
   const STYLE_ID = "newyear-3d-styles";
   const BTN_ID = "newyear-motion-toggle";
   const BACK_BTN_ID = "newyear-exit-cabin-btn";
@@ -16,6 +16,9 @@
   // Unixtime en SEGUNDOS
   const UNLOCK_UNIX_TIME = 1797194447;
 
+  // Límite oculto de pulsaciones por fase antes de reiniciar la partida
+  const MAX_PULSOS = 5;
+
   // Configuración del premio aleatorio (rango inclusivo [min, max] y sin repetir)
   const PRIZE_CONFIG = {
     min: 1,
@@ -23,22 +26,50 @@
     usedStorageKey: "newyear_used_prizes_v1"
   };
 
-  // Textos, preguntas y mensajes centralizados (Temática Año Nuevo)
+  // Textos, preguntas con variantes y mensajes centralizados (Temática Año Nuevo)
   const CONTENT = {
     toasts: {
       newlyOpen: "¡Ya estamos abiertos! Busca al rey de los cielos.",
       closedDoor: "Aún no han sonado las campanadas. Vuelve cuando llegue la hora.",
       needCloud: "Busca al rey de los cielos.",
-      needHostGreeting: "Habla primero con el anfitrión.",
-      hostWrongName: "Ese no es mi nombre. Inténtalo de nuevo.",
+      needHostGreeting: "No seas irrespetuoso y saluda primero al anfitrión.",
+      hostMaxClicks: "¡Oye, deja de tocarlo todo al azar! Tendrás que volver a empezar desde el principio.",
+      hostMovieLineWrong: [
+        // Cuento de Navidad
+        "¡Que el espíritu de las Navidades presentes te acompañe! Pasa antes de que se enfríe el ponche.",
+        "Incluso el viejo Scrooge abriría esta puerta en una noche tan festiva. ¡Adelante!",
+        "Que las campanadas de medianoche te traigan tanta alegría como a la familia Cratchit. ¡Pasa!",
+        "Te cedo el paso al calor de la chimenea para celebrar el cambio de año. ¡Bienvenido!",
+
+        // El Expreso Polar
+        "¡Todos a bordo! El tren hacia el Año Nuevo está a punto de partir, pasa a entrar en calor.",
+        "Escucha bien las campanadas: solo quienes creen oyen su brillo. ¡Adelante, viajero!",
+        "Tengo chocolate caliente listo dentro como en el Expreso Polar. ¡Pasa sin miedo!",
+        "Tu billete para la fiesta de Nochevieja ha sido perforado con éxito. ¡Bienvenido!",
+
+        // Regreso al Futuro
+        "¡Por los condensadores de fluzo! Justo a tiempo antes de que el reloj marque las doce. ¡Pasa!",
+        "No hace falta viajar a 88 millas por hora para entrar en el nuevo año. ¡Adelante!",
+        "Vigila las agujas del reloj de la torre mientras entras a celebrar. ¡Bienvenido!",
+        "El futuro aún no está escrito, así que entra a brindar por él. ¡Pasa!",
+
+        // Fantasía / Alicia en el País de las Maravillas
+        "¡Llegas justo a tiempo para el té de medianoche! No te entretengas con el reloj y pasa.",
+        "Feliz no-cumpleaños y feliz Año Nuevo por adelantado. ¡Adelante!",
+        "Las manecillas corren deprisa esta noche, refúgiate dentro de la cabaña. ¡Pasa!",
+        "Te abro las puertas de este rincón fuera del tiempo. ¡Bienvenido a la celebración!"
+      ],
+      hostMovieLine: "Siempre me ha fascinado cómo el tiempo une todas las historias en medianoche. Te invito a celebrarlo.",
+      hostWrong: "No seas irrespetuoso",
+      hostWrongName: "Oye, ese no es mi nombre",
       hostSuccess: "¡Exacto! Soy el Maestro Cronos. Pasa a celebrar el Año Nuevo.",
       cloudDoneInfo: "La noche es fresca, mejor entra a la cabaña.",
       cloudSuccess: "El cielo despejado anuncia un gran año. Ya puedes saludar al anfitrión.",
       coldCabinExitHint: "Hace frío aquí dentro, puede que fuera haga más calor.",
       fireplaceLit: "¡Chimenea encendida! Qué ambiente tan acogedor para Nochevieja. Veamos las campanadas.",
-      tvSuccess: "¡Las campanadas están listas! Hora de los villancicos.",
+      tvSuccess: "¡Las campanadas están listas! Hora de la música festiva.",
       turntableOn: "El tocadiscos gira. ¡Que empiece la fiesta!",
-      turntableSongSuccess: "Un clásico de Año Nuevo. Ahora a tomar chocolate o...!",
+      turntableSongSuccess: "Un clásico de Año Nuevo. Ahora descansa un momento.",
       sofaSuccess: "Ya sabes qué tradición falta en la mesa. ¡Haz que brille!",
       needSofaFirst: "Primero tómate un respiro.",
       sparklerGrabbed: "Arrastra las bengalas hasta el Año Nuevo.",
@@ -88,72 +119,373 @@
     riddles: {
       cloud: {
         title: "Nube Corona · Cielo de Nochevieja",
-        question:
+        questions: [
           "¿Cuál es la razón astronómica por la que cada cuatro años añadimos un día extra (29 de febrero) al calendario gregoriano para mantener sincronizadas las estaciones con el Año Nuevo?",
+          "¿Por qué el calendario civil incorpora un año bisiesto cada cuatro años para evitar que el inicio del Año Nuevo se desplace respecto a las estaciones?",
+          "En astronomía calendario, ¿qué desfase orbital obliga a sumar un día adicional en febrero casi cada cuatro años?",
+          "¿Qué fenómeno relacionado con la traslación terrestre justifica la existencia de los años bisiestos en nuestro calendario?",
+          "¿Por qué un año calendario estándar de 365 días acumula casi un cuarto de día de retraso anual frente al año trópico solar?",
+          "¿Cuál es el motivo real por el que ajustamos el calendario cada cuatro años con un 29 de febrero antes de iniciar nuevos ciclos anuales?"
+        ],
         rawOptions: [
-          "Porque la Luna tarda exactamente 30 días en completar su órbita alrededor de la Tierra.",
-          "Porque la Tierra tarda aproximadamente 365 días, 5 horas y 48 minutos en dar una vuelta completa alrededor del Sol.",
-          "Porque el eje de rotación terrestre se invierte ligeramente cada cuatro solsticios de invierno.",
-          "Porque la velocidad de rotación de la Tierra se acelera un 1% durante el perihelio de enero."
+          [
+            "Porque la Luna tarda exactamente 30 días en completar su órbita alrededor de la Tierra.",
+            "Porque los ciclos lunares suman 366 días cada cuatro inviernos.",
+            "Porque la órbita lunar se retrasa seis horas cada mes sinódico.",
+            "Porque la Luna llena de enero exige reajustar las fases cada cuatro años.",
+            "Porque doce lunaciones completas duran exactamente 365,25 días.",
+            "Porque la gravedad lunar frena la rotación terrestre un día cada cuadrienio."
+          ],
+          [
+            "Porque la Tierra tarda aproximadamente 365 días, 5 horas y 48 minutos en dar una vuelta completa alrededor del Sol.",
+            "Porque el año trópico dura alrededor de 365,2422 días, acumulando casi 24 horas extra cada cuatro años.",
+            "Porque la traslación terrestre alrededor del Sol dura unas 365 días y casi 6 horas.",
+            "Porque la Tierra necesita unos 365 días, 5 horas y 49 minutos para completar su órbita solar.",
+            "Porque cada año solar sobran casi 6 horas respecto al calendario de 365 días.",
+            "Porque el periodo orbital terrestre supera los 365 días exactos en casi un cuarto de día."
+          ],
+          [
+            "Porque el eje de rotación terrestre se invierte ligeramente cada cuatro solsticios de invierno.",
+            "Porque la inclinación axial de la Tierra cambia de hemisferio cada cuatro años.",
+            "Porque los polos magnéticos se desplazan un grado cada cuatro Nocheviejas.",
+            "Porque la precesión de los equinoccios dura exactamente cuatro años.",
+            "Porque el eje terrestre oscila 23,5 grados en ciclos cuadrienales.",
+            "Porque el solsticio de diciembre se adelanta un día completo cada año."
+          ],
+          [
+            "Porque la velocidad de rotación de la Tierra se acelera un 1% durante el perihelio de enero.",
+            "Porque los días solares duran 25 horas durante el invierno boreal.",
+            "Porque la Tierra frena su giro sobre sí misma cada cuatro años.",
+            "Porque el perihelio de enero alarga la duración del día civil.",
+            "Porque la rotación terrestre pierde seis horas cada año natural.",
+            "Porque la velocidad angular de la Tierra varía un 25% entre solsticios."
+          ],
+          [
+            "Porque el Sol tarda cuatro años en completar su giro alrededor del centro galáctico.",
+            "Porque la órbita solar se expande cada cuatro años.",
+            "Porque las estaciones dependen de la distancia al Sol y no de la inclinación.",
+            "Porque el calendario juliano tenía solo 360 días.",
+            "Porque cada lustro tiene cinco años de 364 días.",
+            "Porque las mareas oceánicas alargan el año terrestre seis horas por década."
+          ],
+          [
+            "Porque los relojes atómicos adelantan seis horas cada año bisiesto.",
+            "Porque el meridiano de Greenwich ajusta la hora mundial cada cuatro años.",
+            "Porque cada huso horario acumula quince minutos de desfase anual.",
+            "Porque los segundos intercalares suman un día entero cada cuatro años.",
+            "Porque la hora solar media dura 24 horas y 15 minutos.",
+            "Porque los calendarios modernos sincronizan las semanas de 7 días con el Sol."
+          ]
         ],
         correctRawIndex: 1
       },
       host: {
         title: "Anfitrión de la Cabaña",
-        question: "¡Bienvenido a la fiesta de Nochevieja! !Rayos, mi reloj...! Aunque, antes de abrirte la puerta, ¿sabes cómo me llamo?",
-        rawOptions: [
-          "Señor Invierno",
-          "Don Reloj",
-          "Conde Medianoche",
-          "Maestro Cronos"
+        questions: [
+          "¡Bienvenido a la fiesta de Nochevieja! ¡Rayos, mi reloj y su super cronometro...! Aunque, antes de abrirte la puerta, ¿sabes cómo me llamo?",
+          "¡Hola viajero! Llevo toda la noche vigilando las agujas antes de las doce. Debo cronometrar... Antes de pasar, ¿recuerdas mi nombre?",
+          "Qué alegría verte por aquí antes de las campanadas. Cronometra... Dime, ¿sabes cómo me conocen en esta cabaña?",
+          "Nadie cruza el umbral de esta fiesta de Fin de Año sin saludarme como es debido. ¿Cuál es mi nombre?",
+          "La medianoche se acerca y mi reloj no deja de sonar <<\"cro..croo\">>. Entra, pero dime primero si sabes cómo me llamo.",
+          "Antes de abrirte paso a la celebración de Año Nuevo (\"La más cronica\"), demuestra que sabes quién soy. ¿Cómo me llamo?"
         ],
-        correctName: "Maestro Cronos"
+        rawOptions: [
+          [
+            "Señor Invierno",
+            "El guardián de las nieves de diciembre",
+            "Don Invierno",
+            "El soberano de la estación fría",
+            "Maestro del Invierno",
+            "El anciano señor de las heladas"
+          ],
+          [
+            "Don Reloj",
+            "El vigilante de las manecillas",
+            "Señor Reloj",
+            "El guardián del péndulo dorado",
+            "Maestro Relojero",
+            "El caballero de las doce campanadas"
+          ],
+          [
+            "Conde Medianoche",
+            "El noble anfitrión de las doce en punto",
+            "Barón Medianoche",
+            "El señor de la última hora del año",
+            "Duque de Medianoche",
+            "El espíritu elegante de Nochevieja"
+          ],
+          [
+            "Maestro Cronos",
+            "El guardián supremo del tiempo, Cronos",
+            "Gran Maestro Cronos",
+            "El señor Cronos",
+            "Cronos, Maestro del Tiempo",
+            "El anfitrión eterno del reloj Cronos"
+          ],
+          [
+            "Señor Calendario",
+            "El archivista de los días y los meses",
+            "Don Calendario",
+            "El guardián del 1 de enero",
+            "Maestro de los Meses",
+            "El cronista del año nuevo"
+          ],
+          [
+            "Capitán Campanada",
+            "El vigía de la Puerta del Sol",
+            "Comandante Campanada",
+            "El oficial de los cuartos y las doce",
+            "Gran Capitán del Año",
+            "El piloto del cambio de ciclo"
+          ]
+        ],
+        correctRawIndex: 3
       },
       tv: {
         title: "Televisión · Retransmisión",
-        question:
+        questions: [
           "En la tradición española de Nochevieja, ¿cuántas uvas se toman al ritmo de las campanadas de la Puerta del Sol y qué simboliza cada una?",
+          "Durante las campanadas de Fin de Año en España, ¿qué cantidad exacta de uvas de la suerte se comen y qué representa cada fruta?",
+          "En la retransmisión televisiva de Nochevieja desde Madrid, ¿cuántas uvas acompañan a las campanadas de medianoche y cuál es su significado?",
+          "¿Cuál es el número tradicional de uvas que se toman en Nochevieja al sonar el reloj de la Puerta del Sol y qué simbolizan?",
+          "Al despedir el año frente al televisor en España, ¿cuántas uvas se ingieren con cada toque de campana y qué representan?",
+          "¿Qué tradición marca el ritmo de las campanadas de Nochevieja en la Puerta del Sol respecto a las uvas y su simbolismo?"
+        ],
         rawOptions: [
-          "10 uvas, una por cada década del siglo.",
-          "12 uvas, una por cada mes del año nuevo para atraer la buena suerte.",
-          "24 uvas, una por cada hora del primer día del año.",
-          "7 uvas, una por cada día de la primera semana de enero."
+          [
+            "10 uvas, una por cada década del siglo.",
+            "10 uvas, representando los diez mandamientos del año.",
+            "10 uvas, una por cada segundo de la cuenta atrás final.",
+            "10 uvas, símbolo de los diez deseos principales de enero.",
+            "10 uvas, una por cada toque previo de los cuartos.",
+            "10 uvas, en honor a las diez provincias históricas."
+          ],
+          [
+            "12 uvas, una por cada mes del año nuevo para atraer la buena suerte.",
+            "12 uvas de la suerte, representando cada uno de los doce meses del año entrante.",
+            "Doce uvas, una por cada campanada y por cada mes del calendario.",
+            "12 uvas, símbolo de prosperidad para los doce meses que comienzan.",
+            "Doce uvas, una por cada mes del nuevo ciclo anual.",
+            "12 uvas, representando los doce meses de fortuna del año que empieza."
+          ],
+          [
+            "24 uvas, una por cada hora del primer día del año.",
+            "24 uvas, simbolizando las veinticuatro horas de Nochevieja.",
+            "24 uvas, doce por el año que se va y doce por el que llega.",
+            "24 uvas, una por cada huso horario del planeta.",
+            "24 uvas, representando las horas del 1 de enero.",
+            "24 uvas, dos por cada campanada del reloj."
+          ],
+          [
+            "7 uvas, una por cada día de la primera semana de enero.",
+            "7 uvas, simbolizando los siete días de la semana.",
+            "7 uvas, una por cada maravilla del mundo antiguo.",
+            "7 uvas, representando los siete colores del arcoíris.",
+            "7 uvas, una por cada día festivo de la Navidad.",
+            "7 uvas, símbolo de los siete deseos de invierno."
+          ],
+          [
+            "4 uvas, una por cada cuarto previo a la medianoche.",
+            "4 uvas, representando las cuatro estaciones del año.",
+            "4 uvas, una por cada domingo de Adviento.",
+            "4 uvas, símbolo de los cuatro puntos cardinales.",
+            "4 uvas, una por cada campanada doble del carillón.",
+            "4 uvas, representando los cuatro trimestres del año."
+          ],
+          [
+            "15 uvas, una por cada minuto del último cuarto de hora.",
+            "15 uvas, simbolizando la primera quincena de enero.",
+            "15 uvas, tres por cada vocal de la palabra suerte.",
+            "15 uvas, una por cada año de tradición madrileña.",
+            "15 uvas, representando quince deseos de prosperidad.",
+            "15 uvas, cinco por cada golpe de carillón."
+          ]
         ],
         correctRawIndex: 1
       },
       turntableSong: {
         title: "Tocadiscos · Melodía Festiva",
-        question:
+        questions: [
           "¿Qué famoso grupo pop sueco lanzó en 1980 el icónico himno melancólico y festivo «Happy New Year» incluido en su álbum Super Trouper?",
+          "¿Qué cuarteto sueco compuso y publicó en 1980 la célebre canción «Happy New Year» dentro del disco Super Trouper?",
+          "El tema «Happy New Year» (1980), un clásico imprescindible cada Nochevieja, pertenece al álbum Super Trouper de ¿qué banda sueca?",
+          "¿Qué legendaria formación pop de Suecia grabó «Happy New Year» en 1980 como parte de su séptimo álbum de estudio, Super Trouper?",
+          "¿A qué grupo musical sueco debemos el clásico de 1980 «Happy New Year», incluido en el disco Super Trouper?",
+          "¿Qué banda escandinava formada por dos parejas lanzó en 1980 el himno «Happy New Year» en su álbum Super Trouper?"
+        ],
         rawOptions: [
-          "Roxette",
-          "ABBA",
-          "Ace of Base",
-          "Europe"
+          [
+            "Roxette",
+            "El dúo sueco formado por Marie Fredriksson y Per Gessle",
+            "Roxette, autores de «It Must Have Been Love»",
+            "La banda sueca Roxette",
+            "El dúo pop de Halmstad, Roxette",
+            "Roxette, intérpretes de «The Look»"
+          ],
+          [
+            "ABBA",
+            "El cuarteto sueco formado por Agnetha, Björn, Benny y Anni-Frid",
+            "ABBA, autores también de «Dancing Queen» y «Chiquitita»",
+            "La legendaria banda sueca ABBA",
+            "El cuarteto pop de Estocolmo, ABBA",
+            "ABBA, ganadores de Eurovisión 1974 con «Waterloo»"
+          ],
+          [
+            "Ace of Base",
+            "El grupo pop sueco de Gotemburgo famoso por «All That She Wants»",
+            "Ace of Base, cuarteto eurodance de los años 90",
+            "La banda sueca Ace of Base",
+            "El grupo escandinavo Ace of Base",
+            "Ace of Base, autores de «The Sign»"
+          ],
+          [
+            "Europe",
+            "La banda sueca de hard rock autora de «The Final Countdown»",
+            "Europe, grupo de rock melódico formado en Upplands Väsby",
+            "El grupo sueco Europe",
+            "La formación rockera Europe",
+            "Europe, famosos por su himno de cuenta atrás de 1986"
+          ],
+          [
+            "The Cardigans",
+            "La banda sueca de pop-rock liderada por Nina Persson",
+            "The Cardigans, autores de «Lovefool»",
+            "El grupo sueco The Cardigans",
+            "La formación alternativa The Cardigans",
+            "The Cardigans, originarios de Jönköping"
+          ],
+          [
+            "a-ha",
+            "El trío pop noruego creador de «Take On Me»",
+            "a-ha, banda escandinava liderada por Morten Harket",
+            "El grupo noruego a-ha",
+            "La formación synth-pop a-ha",
+            "a-ha, trío procedente de Oslo"
+          ]
         ],
         correctRawIndex: 1
       },
       sofa: {
         title: "Sofá · Tradición",
-        question:
+        questions: [
           "Soy transparente y frágil, burbujeo sin hervir; me alzan todos a medianoche para brindar por lo que está por venir.",
+          "De cristal fino y tallo largo, guardo burbujas doradas en mi interior; me chocan en el aire al sonar las doce.",
+          "No llevo fuego ni reloj, pero reúno deseos en un brindis; brillo con espuma dorada al estrenar el año.",
+          "Frágil como el hielo y llena de destellos efervescentes, me elevan las manos en círculo cuando empieza enero.",
+          "Guardo dorado burbujeante sin estar caliente; soy protagonista del brindis tras las doce campanadas.",
+          "Transparente y estilizada, celebro el cambio de calendario chocando suavemente con mis compañeras en la mesa."
+        ],
         rawOptions: [
-          "La campana de bronce",
-          "La copa de champán o cava",
-          "La bola de cristal",
-          "La vela perfumada"
+          [
+            "La campana de bronce",
+            "La pieza metálica que repica en lo alto del campanario",
+            "Una campana de bronce",
+            "El instrumento de metal que anuncia las horas en la plaza",
+            "La gran campana del reloj",
+            "El bronce sonoro que marca la medianoche"
+          ],
+          [
+            "La copa de champán o cava",
+            "El recipiente de cristal con burbujas para el brindis de medianoche",
+            "Una copa de cava o champán",
+            "La copa aflautada llena de espuma dorada para brindar",
+            "La copa de cristal del brindis de Año Nuevo",
+            "El cáliz transparente donde burbujea el cava"
+          ],
+          [
+            "La bola de cristal",
+            "La esfera luminosa que desciende en Times Square",
+            "Una bola de cristal",
+            "El orbe brillante de las predicciones",
+            "La esfera decorativa de vidrio",
+            "El globo transparente de adorno invernal"
+          ],
+          [
+            "La vela perfumada",
+            "El cilindro de cera aromática con mecha encendida",
+            "Una vela perfumada",
+            "La cera aromática que ilumina la mesa",
+            "El cirio aromático de salón",
+            "La vela decorativa con fragancia invernal"
+          ],
+          [
+            "El reloj de arena",
+            "El recipiente de vidrio por donde cae arena fina",
+            "Un reloj de arena",
+            "El medidor antiguo de dos bulbos de cristal",
+            "El cronómetro clásico de arena",
+            "El instrumento de vidrio que mide el paso de los minutos"
+          ],
+          [
+            "La bengala dorada",
+            "La varilla pirotécnica que lanza chispas brillantes",
+            "Una bengala de mano",
+            "El palito festivo que chisporrotea en Nochevieja",
+            "La varilla luminosa de chispas",
+            "El fuego artificial de mano para celebrar"
+          ]
         ],
         correctRawIndex: 1
       },
       toastFinal: {
         title: "Copa de Año Nuevo · Último Deseo",
-        question:
+        questions: [
           "No se puede comprar, guardar en una caja ni detener con las manos, pero todos lo estrenamos limpio cada 1 de enero. ¿Qué es?",
+          "Avanza sin pausa, nadie puede encerrarlo ni comprarlo en una tienda, y cada 1 de enero comienza un nuevo capítulo suyo. ¿A qué nos referimos?",
+          "Carece de peso y de dueño, no se detiene ante ningún reloj y todos lo recibimos nuevo al cruzar la medianoche de Fin de Año. ¿Qué es?",
+          "No tiene precio ni forma física, corre igual para todos y cada primer día del año lo inauguramos con nuevos propósitos. ¿De qué hablamos?",
+          "Imposible de atrapar o retroceder, marca el ritmo de cada recuerdo y renace simbólicamente cada 1 de enero. ¿Cuál es la respuesta?",
+          "Sin cuerpo ni bolsillo donde guardarlo, sigue su marcha eterna y se estrena como un libro en blanco cada Año Nuevo. ¿Qué es?"
+        ],
         rawOptions: [
-          "El confeti",
-          "El tiempo",
-          "El calendario de papel",
-          "El brindis"
+          [
+            "El confeti",
+            "Los pequeños papeles de colores que caen en la fiesta",
+            "El confeti festivo",
+            "La lluvia de papelillos brillantes de Nochevieja",
+            "El confeti dorado",
+            "Los recortes de papel que vuelan al celebrar"
+          ],
+          [
+            "El tiempo",
+            "El transcurrir imparable de las horas, los días y los años",
+            "El paso del tiempo",
+            "La dimensión intangible que miden los relojes",
+            "El propio tiempo",
+            "El flujo continuo que renueva cada año"
+          ],
+          [
+            "El calendario de papel",
+            "El cuaderno con los doce meses colgado en la pared",
+            "Un calendario nuevo",
+            "El almanaque impreso de enero a diciembre",
+            "El calendario anual",
+            "Las hojas impresas con los días del año"
+          ],
+          [
+            "El brindis",
+            "El gesto de alzar las copas deseando buena suerte",
+            "Un brindis de medianoche",
+            "El choque de copas tras las campanadas",
+            "El brindis de Año Nuevo",
+            "La celebración colectiva con copas en alto"
+          ],
+          [
+            "El cotillón",
+            "La bolsa con antifaces, serpentinas y matasuegras",
+            "Una bolsa de cotillón",
+            "Los accesorios festivos de Nochevieja",
+            "El paquete de fiesta",
+            "Las serpentinas y gorros de celebración"
+          ],
+          [
+            "La suerte",
+            "El azar favorable que todos desean al empezar enero",
+            "La buena suerte",
+            "La fortuna inesperada del nuevo año",
+            "El destino favorable",
+            "La dicha casual que acompaña los buenos deseos"
+          ]
         ],
         correctRawIndex: 1
       }
@@ -199,6 +531,7 @@
     modalCancelCallback: null,
     buttonEl: null,
     backBtnEl: null,
+    hrObserver: null,
     pollTimer: null,
     listenersBound: false,
     perf: {
@@ -207,6 +540,8 @@
       calibrated: false,
       currentDpr: 1
     },
+    pulso: MAX_PULSOS,
+    runCount: 0,
     quest: {
       cloudSolved: false,
       hostSolved: false,
@@ -224,7 +559,8 @@
     cameraFocus: {
       active: false,
       pos: null,
-      lookAt: null
+      lookAt: null,
+      progress: 0
     },
     THREE: null,
     renderer: null,
@@ -304,6 +640,25 @@
   };
 
   // ============================================
+  // Control silencioso de pulsos por fase
+  // ============================================
+  const resetPulso = () => {
+    state.pulso = MAX_PULSOS;
+  };
+
+  const registerPulso = () => {
+    if (!state.isCurrentlyOpen || state.viewMode === "transitioning") return false;
+    state.pulso -= 1;
+    if (state.pulso <= 0) {
+      closeQuizModal();
+      resetQuestFromStart();
+      showToast(CONTENT.toasts.hostMaxClicks);
+      return true;
+    }
+    return false;
+  };
+
+  // ============================================
   // Generador de Premio Único dentro de [min, max]
   // ============================================
   const readUsedPrizes = () => {
@@ -331,6 +686,21 @@
     const total = max - min + 1;
     const used = readUsedPrizes();
     if (used.size >= total) return null;
+
+    if (used.size < total * 0.75) {
+      let candidate;
+      let guard = 0;
+      do {
+        candidate = Math.floor(Math.random() * total) + min;
+        guard++;
+      } while (used.has(candidate) && guard < total * 3);
+
+      if (!used.has(candidate)) {
+        used.add(candidate);
+        writeUsedPrizes(used);
+        return candidate;
+      }
+    }
 
     const available = [];
     for (let n = min; n <= max; n++) {
@@ -430,6 +800,8 @@
   };
 
   const resetQuestFromStart = () => {
+    state.runCount += 1;
+    resetPulso();
     state.quest = {
       cloudSolved: false,
       hostSolved: false,
@@ -539,6 +911,7 @@
   const focusCameraOnTarget = (posVec, lookVec) => {
     if (!state.camera || !state.THREE) return;
     state.cameraFocus.active = true;
+    state.cameraFocus.progress = 0;
     if (!state.cameraFocus.pos) state.cameraFocus.pos = new state.THREE.Vector3();
     if (!state.cameraFocus.lookAt) state.cameraFocus.lookAt = new state.THREE.Vector3();
     state.cameraFocus.pos.set(posVec.x, posVec.y, posVec.z);
@@ -613,7 +986,7 @@
       }
       #${QUIZ_MODAL_ID}.is-open { display: flex; }
       #${QUIZ_MODAL_ID} .sq-card {
-        width: 100%; max-width: 540px; max-height: 88dvh; overflow-y: auto;
+        width: 100%; max-width: 560px; max-height: 88dvh; overflow-y: auto;
         border-radius: 22px; padding: 22px; box-sizing: border-box;
         background: linear-gradient(180deg, rgba(24, 26, 44, 0.98), rgba(14, 16, 28, 0.98));
         border: 1px solid rgba(251, 191, 36, 0.45);
@@ -664,9 +1037,24 @@
         font-size: clamp(12px, 3.3vw, 13px); font-weight: 600;
         transition: transform 120ms ease, background 150ms ease;
       }
+      @media (hover: hover) {
+        #${BTN_ID}:hover, #${BACK_BTN_ID}:hover {
+          transform: translateY(-1px) scale(1.04);
+          background: rgba(30, 28, 44, 0.96);
+        }
+      }
       #${BTN_ID}:active, #${BACK_BTN_ID}:active { transform: scale(0.96); }
+      #${BTN_ID}.is-paused { opacity: 0.72; }
       #${BTN_ID} { right: max(14px, env(safe-area-inset-right, 14px)); width: 42px; padding: 0; }
-      #${BACK_BTN_ID} { left: max(14px, env(safe-area-inset-left, 14px)); padding: 0 15px; display: none; }
+      #${BACK_BTN_ID} {
+        left: max(14px, env(safe-area-inset-left, 14px));
+        max-width: calc(100vw - 84px);
+        padding: 0 15px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: none;
+      }
       #${BACK_BTN_ID}.is-visible { display: inline-flex; }
     `;
   };
@@ -682,7 +1070,7 @@
     state.toastEl.textContent = message;
     state.toastEl.classList.add("is-visible");
     clearTimeout(state.toastTimer);
-    state.toastTimer = setTimeout(() => { state.toastEl?.classList.remove("is-visible"); }, 9000);
+    state.toastTimer = setTimeout(() => { state.toastEl?.classList.remove("is-visible"); }, 10000);
   };
 
   const dismissModalWithoutAction = () => {
@@ -721,33 +1109,81 @@
     state.modalEl?.classList.remove("is-open");
   };
 
+  // Selecciona la pregunta y las variantes de cada opción:
+  // - Primera partida (state.runCount === 0): índice 0 fijo en pregunta y en cada opción.
+  // - Reinicios posteriores (state.runCount > 0): índice aleatorio independiente para la pregunta y para cada opción.
+  const resolveRiddleVariant = (riddle) => {
+    const qList = Array.isArray(riddle.questions) ? riddle.questions : [riddle.question];
+    const isFirstRun = state.runCount === 0;
+
+    const qIdx = isFirstRun ? 0 : Math.floor(Math.random() * qList.length);
+    const chosenQuestion = qList[qIdx] ?? qList[0];
+
+    const chosenOptions = riddle.rawOptions.map((optEntry) => {
+      if (Array.isArray(optEntry)) {
+        const oIdx = isFirstRun ? 0 : Math.floor(Math.random() * optEntry.length);
+        return optEntry[oIdx] ?? optEntry[0];
+      }
+      return optEntry;
+    });
+
+    return {
+      question: chosenQuestion,
+      rawOptions: chosenOptions,
+      correctRawIndex: riddle.correctRawIndex
+    };
+  };
+
   const buildShuffledOptions = (rawOptions, correctRawIndex) => {
     const letters = ["A", "B", "C", "D"];
-    const items = rawOptions.map((text, idx) => ({ text, isCorrect: idx === correctRawIndex }));
+    const correctItem = {
+      text: rawOptions[correctRawIndex],
+      isCorrect: true
+    };
+
+    const distractors = rawOptions
+      .map((text, idx) => ({ text, isCorrect: false, idx }))
+      .filter((item) => item.idx !== correctRawIndex);
+
+    for (let i = distractors.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [distractors[i], distractors[j]] = [distractors[j], distractors[i]];
+    }
+
+    const items = [correctItem, ...distractors.slice(0, 3)];
+
     for (let i = items.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [items[i], items[j]] = [items[j], items[i]];
     }
+
     return items.map((item, idx) => ({
       label: `${letters[idx] || String(idx + 1)}) ${item.text}`,
       isCorrect: item.isCorrect
     }));
   };
 
-  const openQuizModal = ({ title, question, rawOptions, correctRawIndex, onSuccess, onExit }) => {
+  const openQuizModal = ({ riddle, onSuccess, onExit }) => {
     const modal = ensureQuizModal();
     const titleEl = modal.querySelector("#sq-modal-title");
     const qEl = modal.querySelector("#sq-modal-question");
     const optsEl = modal.querySelector("#sq-modal-options");
     const actionsEl = modal.querySelector("#sq-modal-actions");
 
-    state.modalCancelCallback = () => { returnCameraToStart(); onExit?.(); };
-    titleEl.textContent = title;
-    qEl.textContent = question;
+    const variant = resolveRiddleVariant(riddle);
+
+    state.modalCancelCallback = () => {
+      returnCameraToStart();
+      onExit?.();
+    };
+
+    titleEl.textContent = riddle.title;
+    qEl.textContent = variant.question;
     optsEl.innerHTML = "";
     actionsEl.innerHTML = "";
 
-    const shuffled = buildShuffledOptions(rawOptions, correctRawIndex);
+    const shuffled = buildShuffledOptions(variant.rawOptions, variant.correctRawIndex);
+
     shuffled.forEach((opt) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -756,6 +1192,7 @@
       btn.addEventListener("click", () => {
         closeQuizModal();
         if (opt.isCorrect) {
+          resetPulso();
           returnCameraToStart();
           onSuccess?.();
         } else {
@@ -777,15 +1214,34 @@
     const actionsEl = modal.querySelector("#sq-modal-actions");
 
     const r = CONTENT.riddles.host;
-    state.modalCancelCallback = () => { returnCameraToStart(); };
+    const variant = resolveRiddleVariant(r);
+
+    state.modalCancelCallback = () => {
+      returnCameraToStart();
+    };
 
     titleEl.textContent = r.title;
-    qEl.textContent = r.question;
+    qEl.textContent = variant.question;
     optsEl.innerHTML = "";
     actionsEl.innerHTML = "";
 
     const letters = ["A", "B", "C", "D"];
-    const shuffled = r.rawOptions.map((name) => ({ name }));
+    const correctItem = {
+      name: variant.rawOptions[variant.correctRawIndex],
+      isCorrect: true
+    };
+
+    const distractors = variant.rawOptions
+      .map((name, idx) => ({ name, isCorrect: false, idx }))
+      .filter((item) => item.idx !== variant.correctRawIndex);
+
+    for (let i = distractors.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [distractors[i], distractors[j]] = [distractors[j], distractors[i]];
+    }
+
+    const shuffled = [correctItem, ...distractors.slice(0, 3)];
+
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
@@ -797,12 +1253,60 @@
       btn.className = "sq-opt-btn";
       btn.textContent = `${letters[idx] || String(idx + 1)}) ${item.name}`;
       btn.addEventListener("click", () => {
+        openHostThanksModal(item.name, item.isCorrect);
+      });
+      optsEl.appendChild(btn);
+    });
+
+    modal.classList.add("is-open");
+  };
+
+  const openHostThanksModal = (selectedName, isFirstQuestionCorrect) => {
+    const modal = ensureQuizModal();
+    const titleEl = modal.querySelector("#sq-modal-title");
+    const qEl = modal.querySelector("#sq-modal-question");
+    const optsEl = modal.querySelector("#sq-modal-options");
+    const actionsEl = modal.querySelector("#sq-modal-actions");
+
+    const r = CONTENT.riddles.host;
+
+    state.modalCancelCallback = () => {
+      returnCameraToStart();
+    };
+
+    const wrongMovieLines = CONTENT.toasts.hostMovieLineWrong;
+    const movieText = isFirstQuestionCorrect
+      ? CONTENT.toasts.hostMovieLine
+      : Array.isArray(wrongMovieLines) && wrongMovieLines.length > 0
+        ? wrongMovieLines[Math.floor(Math.random() * wrongMovieLines.length)]
+        : wrongMovieLines;
+
+    titleEl.textContent = r.title;
+    qEl.textContent = movieText;
+    optsEl.innerHTML = "";
+    actionsEl.innerHTML = "";
+
+    const choices = [
+      { label: "Gracias", isNamedCorrect: false, isRespectful: false },
+      { label: `Gracias ${selectedName}`, isNamedCorrect: isFirstQuestionCorrect, isRespectful: true }
+    ];
+
+    choices.forEach((ch) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sq-opt-btn";
+      btn.textContent = ch.label;
+      btn.addEventListener("click", () => {
         closeQuizModal();
         returnCameraToStart();
-        if (item.name === r.correctName) {
+        if (ch.isNamedCorrect) {
           state.quest.hostSolved = true;
+          resetPulso();
           syncHostVisuals();
           showToast(CONTENT.toasts.hostSuccess);
+        } else if (!ch.isRespectful) {
+          showToast(CONTENT.toasts.hostWrong);
+          resetQuestFromStart();
         } else {
           showToast(CONTENT.toasts.hostWrongName);
           resetQuestFromStart();
@@ -843,6 +1347,7 @@
     okBtn.textContent = confirmText || "Encender";
     okBtn.addEventListener("click", () => {
       closeQuizModal();
+      resetPulso();
       returnCameraToStart();
       onConfirm?.();
     });
@@ -877,7 +1382,6 @@
     return tex;
   };
 
-  // Generador determinista rápido para texturas limpias y repetibles
   const seededNoise = (seed) => {
     let s = seed % 2147483647;
     if (s <= 0) s += 2147483646;
@@ -932,7 +1436,6 @@
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, 512, 384);
 
-    // Estrellas sutiles
     const rnd = seededNoise(91);
     ctx.fillStyle = "#fef9c3";
     for (let i = 0; i < 45; i++) {
@@ -979,7 +1482,6 @@
     ctx.fillStyle = "#e0f2fe";
     ctx.fillRect(0, 280, 512, 104);
 
-    // Marco cruzado de ventana
     ctx.strokeStyle = "#29180e";
     ctx.lineWidth = 12;
     ctx.strokeRect(6, 6, 500, 372);
@@ -1009,7 +1511,6 @@
       bCtx.fillStyle = "#808080";
       bCtx.fillRect(0, 0, 256, 256);
 
-      // Vetas orgánicas
       for (let i = 0; i < 160; i++) {
         const y = rnd() * 256;
         const h = 1 + rnd() * 2.2;
@@ -1025,7 +1526,6 @@
       cCtx.globalAlpha = 1;
       bCtx.globalAlpha = 1;
 
-      // Juntas de tablones / troncos con bisel
       const step = 256 / plankCount;
       for (let p = 0; p < plankCount; p++) {
         const y = p * step;
@@ -1077,13 +1577,15 @@
 
           cCtx.fillStyle = shades[(r * 3 + col + 4) % shades.length];
           cCtx.beginPath();
-          cCtx.roundRect(x, y, w, h, 6);
+          if (cCtx.roundRect) cCtx.roundRect(x, y, w, h, 6);
+          else cCtx.rect(x, y, w, h);
           cCtx.fill();
 
           const bVal = 150 + Math.floor(rnd() * 75);
           bCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
           bCtx.beginPath();
-          bCtx.roundRect(x, y, w, h, 6);
+          if (bCtx.roundRect) bCtx.roundRect(x, y, w, h, 6);
+          else bCtx.rect(x, y, w, h);
           bCtx.fill();
         }
       }
@@ -1153,7 +1655,6 @@
         ctx.stroke();
       });
 
-      // Detalles radiales dorados
       ctx.strokeStyle = "rgba(253, 230, 138, 0.35)";
       ctx.lineWidth = 2;
       for (let a = 0; a < 16; a++) {
@@ -1497,7 +1998,6 @@
     moonLight.position.set(16, 24, -22);
     scene.add(moonLight);
 
-    // Aurora boreal sutil en el horizonte
     const auroraGeo = new THREE.PlaneGeometry(130, 22, 16, 1);
     const auroraMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -1512,7 +2012,6 @@
     scene.add(auroraMesh);
     state.auroraMesh = auroraMesh;
 
-    // Estrellas
     const starGeo = new THREE.BufferGeometry();
     const starCount = 720;
     const starPos = new Float32Array(starCount * 3);
@@ -1596,7 +2095,6 @@
       state.fireworks.push(fMesh);
     });
 
-    // Suelo nevado con relieve sutil
     const groundGeo = new THREE.PlaneGeometry(160, 160, 2, 2);
     groundGeo.rotateX(-Math.PI / 2);
     const ground = new THREE.Mesh(
@@ -1922,7 +2420,6 @@
       hitboxes.push(stick);
     });
 
-    // Chispas dinámicas al arrastrar las bengalas
     state.sparklerDragSparks = [];
     const dragSparkGeo = new THREE.OctahedronGeometry(0.022, 0);
     const dragSparkMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
@@ -2418,12 +2915,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.cloud;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.cloud,
       onSuccess: () => {
         state.quest.cloudSolved = true;
         showToast(CONTENT.toasts.cloudSuccess);
@@ -2457,6 +2950,7 @@
     if (!state.quest.hostSolved) { showToast(CONTENT.toasts.needHostGreeting); return; }
     if (state.viewMode !== "exterior") return;
 
+    resetPulso();
     state.cameraFocus.active = false;
     state.viewMode = "transitioning";
     state.transitionProgress = 0;
@@ -2499,12 +2993,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.tv;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.tv,
       onSuccess: () => {
         state.quest.tvSolved = true;
         showToast(CONTENT.toasts.tvSuccess);
@@ -2540,12 +3030,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.turntableSong;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.turntableSong,
       onSuccess: () => {
         state.quest.turntableSongSolved = true;
         showToast(CONTENT.toasts.turntableSongSuccess);
@@ -2567,12 +3053,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.sofa;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.sofa,
       onSuccess: () => {
         state.quest.sofaSolved = true;
         syncSofaGlowVisuals();
@@ -2590,12 +3072,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.toastFinal;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.toastFinal,
       onSuccess: () => {
         const uniquePrize = drawUniquePrize();
         if (uniquePrize === null) {
@@ -2823,6 +3301,10 @@
           b.position.y = u.baseY + Math.sin(elapsed * 2.1 + u.phase) * u.amp;
         }
 
+        if (state.quest.sofaSolved && state.sofaGlowLight) {
+          state.sofaGlowLight.intensity = 3.8 + Math.sin(elapsed * 6.5) * 0.9;
+        }
+
         if (state.draggingSparkler && state.sparklerDragSparks.length) {
           for (let i = 0; i < state.sparklerDragSparks.length; i++) {
             const sp = state.sparklerDragSparks[i];
@@ -2941,6 +3423,7 @@
       });
     };
     window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("orientationchange", () => setTimeout(onResize, 120), { passive: true });
 
     const releasePointerCaptureSafe = (pointerId) => {
       if (pointerId !== undefined) {
@@ -2950,6 +3433,10 @@
 
     container.addEventListener("pointerdown", (e) => {
       if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+
+      syncOpenState();
+      if (registerPulso()) return;
+
       const ndc = getNormalizedPointer(e.clientX, e.clientY);
       state.pointer.set(ndc.x, ndc.y);
       state.raycaster.setFromCamera(state.pointer, state.camera);
@@ -3059,11 +3546,29 @@
     });
   };
 
+  const observeDynamicHrs = () => {
+    if (state.hrObserver || !document.body) return;
+    state.hrObserver = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.tagName === "HR") syncHrs(node.parentElement || document);
+          else if (node.querySelector?.("hr")) syncHrs(node);
+        }
+      }
+    });
+    state.hrObserver.observe(document.body, { childList: true, subtree: true });
+  };
+
   const updateToggleButton = () => {
     if (!state.buttonEl) return;
     const active = state.motionEnabled;
     state.buttonEl.innerHTML = active ? PAUSE_ICON_SVG : PLAY_ICON_SVG;
     state.buttonEl.classList.toggle("is-paused", !active);
+    const label = active ? "Pausar animación" : "Reanudar animación";
+    state.buttonEl.setAttribute("aria-label", label);
+    state.buttonEl.setAttribute("title", label);
+    state.buttonEl.setAttribute("aria-pressed", String(!active));
   };
 
   const ensureControls = () => {
@@ -3103,6 +3608,14 @@
       syncOpenState();
       updateToggleButton();
     });
+    window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", (e) => {
+      try {
+        if (localStorage.getItem(STORAGE_KEY) === null) {
+          state.motionEnabled = !e.matches;
+          setMotionEnabled(state.motionEnabled);
+        }
+      } catch (_) {}
+    });
   };
 
   const init = (customConfig = {}) => {
@@ -3112,6 +3625,7 @@
 
     ensureStyles();
     ensureControls();
+    observeDynamicHrs();
     bindGlobalEvents();
     syncHrs(document);
     setupThreeScene();
@@ -3126,15 +3640,24 @@
     setDoorUnlocked(unlocked) { state.doorUnlockedOverride = typeof unlocked === "boolean" ? unlocked : null; syncOpenState(); },
     enterCabin: handleDoorClick,
     exitCabin,
+    getInteriorScene: () => state.interiorScene,
+    getThree: () => state.THREE,
     setMotionEnabled,
     toggleMotion: () => setMotionEnabled(!state.motionEnabled),
     getState: () => ({
       theme: state.theme.name,
+      nowUnixTime: nowUnixSeconds(),
+      unlockUnixTime: state.theme.unlockUnixTime,
       isOpen: state.isCurrentlyOpen,
       viewMode: state.viewMode,
+      motionEnabled: state.motionEnabled,
+      prizeRange: { min: state.prizeConfig.min, max: state.prizeConfig.max },
+      usedPrizesCount: readUsedPrizes().size,
       quest: { ...state.quest }
     })
   };
+
+  window.applySeasonalBackground = init;
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => init(), { once: true });
