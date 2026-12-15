@@ -16,6 +16,9 @@
   // Unixtime en SEGUNDOS
   const UNLOCK_UNIX_TIME = 1821909600;
 
+  // Límite oculto de pulsaciones por fase antes de que el muñeco reinicie la partida
+  const MAX_PULSOS = 5;
+
   // Configuración del premio aleatorio (rango inclusivo [min, max] y sin repetir)
   const PRIZE_CONFIG = {
     min: 1,
@@ -30,33 +33,34 @@
       closedDoor: "Ahora no estamos abiertos. Vuelve cuando las hojas caigan de nuevo.",
       needSaturn: 'Busca en el "más allá"',
       needSnowmanGreeting: "No seas irrespetuoso y saluda",
-	  snowmanMovieLineWrong: [
-		// Frozen / Olaf
-		"¡Oh, mira qué visita tan maja! Tómate un abrazo calentito de mi parte antes de pasar.",
-		"Por alguien tan agradable como tú casi merece la pena derretirse... ¡pasa a refugiarte del frío!",
-		"Te regalo mi mejor sonrisa de nieve para darte la bienvenida a esta humilde cabaña.",
-		"¡Qué alegría verte por aquí! Te cedo el paso para que entres a entrar en calor.",
+      snowmanMaxClicks: "¡Oye, deja de tocarlo todo al azar! Tendrás que volver a empezar desde el principio.",
+      snowmanMovieLineWrong: [
+        // Frozen / Olaf
+        "¡Oh, mira qué visita tan maja! Tómate un abrazo calentito de mi parte antes de pasar.",
+        "Por alguien tan agradable como tú casi merece la pena derretirse... ¡pasa a refugiarte del frío!",
+        "Te regalo mi mejor sonrisa de nieve para darte la bienvenida a esta humilde cabaña.",
+        "¡Qué alegría verte por aquí! Te cedo el paso para que entres a entrar en calor.",
 
-		// Campanilla (Tinker Bell)
-		"Te mando un poquito de polvo de hadas para que tengas suerte ahí dentro. ¡Adelante!",
-		"Que la magia de la Hondonada de las Hadas te acompañe al cruzar esa puerta.",
-		"Te deseo un viaje lleno de magia y brillo en cuanto entres en la cabaña.",
-		"Te guardo el sitio junto al fuego como harían en la Hondonada de las Hadas. ¡Pasa sin miedo!",
+        // Campanilla (Tinker Bell)
+        "Te mando un poquito de polvo de hadas para que tengas suerte ahí dentro. ¡Adelante!",
+        "Que la magia de la Hondonada de las Hadas te acompañe al cruzar esa puerta.",
+        "Te deseo un viaje lleno de magia y brillo en cuanto entres en la cabaña.",
+        "Te guardo el sitio junto al fuego como harían en la Hondonada de las Hadas. ¡Pasa sin miedo!",
 
-		// El Señor de los Anillos
-		"Te concedo el paso libre por estas tierras nevadas, viajero. ¡Bienvenido!",
-		"Que la luz de Eärendil ilumine tu camino dentro de la cabaña. ¡Puedes pasar!",
-		"Como guardián de esta puerta te doy mi bendición para que entres a descansar.",
-		"Te cedo el paso hacia la comarca más calentita de este bosque nevado.",
+        // El Señor de los Anillos
+        "Te concedo el paso libre por estas tierras nevadas, viajero. ¡Bienvenido!",
+        "Que la luz de Eärendil ilumine tu camino dentro de la cabaña. ¡Puedes pasar!",
+        "Como guardián de esta puerta te doy mi bendición para que entres a descansar.",
+        "Te cedo el paso hacia la comarca más calentita de este bosque nevado.",
 
-		// Doraemon
-		"Si tuviera mi bolsillo mágico te sacaría un chocolate caliente, pero de momento te abro el paso.",
-		"Hoy te invito yo a pasar sin necesidad de usar la Puerta Mágica. ¡Adelante!",
-		"Te deseo tanta suerte ahí dentro como a Nobita cuando saca un buen invento del bolsillo.",
-		"Te doy la bienvenida como si trajera una bandeja entera de dorayakis recién hechos. ¡Pasa!"
-		],
+        // Doraemon
+        "Si tuviera mi bolsillo mágico te sacaría un chocolate caliente, pero de momento te abro el paso.",
+        "Hoy te invito yo a pasar sin necesidad de usar la Puerta Mágica. ¡Adelante!",
+        "Te deseo tanta suerte ahí dentro como a Nobita cuando saca un buen invento del bolsillo.",
+        "Te doy la bienvenida como si trajera una bandeja entera de dorayakis recién hechos. ¡Pasa!"
+      ],
       snowmanMovieLine: "Siempre me ha encantado la peli de El origen de los guardianes. Te invito a verla.",
-	  snowmanWrong: "No seas irrespetuoso",
+      snowmanWrong: "No seas irrespetuoso",
       snowmanWrongName: "Oye no me llamo así",
       snowmanSuccess: "¡Exacto! Soy el Capitán Escarcha. Descubre los Origenes.",
       saturnDoneInfo: "Hace mucho frio fuera",
@@ -69,7 +73,7 @@
       sofaSuccess: "Creo que sé donde está la corona.Haz que ¡Brille!",
       needSofaFirst: "Hay que descansar primero.",
       lighterGrabbed: "Arrastra hasta la corona. Y haz que brille.",
-	  lighterHidAgain: "¡Se te ha resbalado! Busca dónde se ha escondido ahora.",
+      lighterHidAgain: "¡Se te ha resbalado! Busca dónde se ha escondido ahora.",
       candlesLitWindWarning: "¡Que el viento no apague las velas!, aunque ¿no habría que apagarlas?.",
       candlesNotLitYet: "Quiero encender la corona, pero ¿con qué?.",
       wrongAnswer: "Respuesta incorrecta. Vuelve a empezar.",
@@ -115,72 +119,373 @@
     riddles: {
       saturn: {
         title: "Saturno · El «más allá»",
-        question:
-          "Cuando una enana blanca en un sistema binario acumula materia de su compañera hasta superar un límite crítico de masa y estalla liberando una luminosidad tan intensa que sirve como «candela estándar» para medir distancias cósmicas en otras galaxias, ¿qué fenómeno se produce y cuál es su efecto característico?",
+        questions: [
+          "Cuando una enana blanca en un sistema binario acumula materia de su compañera hasta superar su masa crítica de 1,44 masas solares y detona con un brillo máximo tan constante que sirve para medir distancias extragalácticas, ¿qué evento ocurre?",
+          "En un sistema estelar doble, una estrella compacta absorbe gas de su vecina hasta rebasar su límite de estabilidad y estalla iluminando el cosmos de forma predecible. ¿De qué fenómeno se trata y cuál es su efecto?",
+          "Cuando el remanente denso de una estrella de baja masa roba material a su compañera, alcanza el límite de Chandrasekhar y sufre una explosión termonuclear clave en cosmología, ¿cómo se denomina?",
+          "¿Qué fenómeno astrofísico ocurre cuando una enana blanca en órbita binaria colapsa termonuclearmente al superar su masa límite, liberando un pico de luminosidad uniforme usado como referencia cósmica?",
+          "Si una enana blanca compuesta de carbono y oxígeno acreta gas de una estrella vecina hasta desencadenar una fusión nuclear desbocada que la destruye por completo y sirve como candela estándar, ¿qué fenómeno es?",
+          "En cosmología observacional, ¿cómo se llama la explosión estelar provocada cuando una enana blanca rebasa su masa límite por transferencia de materia y alcanza siempre prácticamente la misma luminosidad absoluta?"
+        ],
         rawOptions: [
-          "Una nova recurrente que deja intacta la estrella y solo expulsa una fina capa de hidrógeno sin alterar su masa total.",
-          "Una supernova de tipo Ia que desintegra por completo la enana blanca, dispersa elementos pesados (como hierro y silicio) al medio interestelar y alcanza un brillo máximo uniforme muy útil en cosmología.",
-          "Un magnetar que colapsa en un agujero negro estelar y emite estallidos de rayos gamma largos durante varios minutos.",
-          "Una nebulosa planetaria que envuelve suavemente a una gigante roja mientras su núcleo se enfría lentamente sin explosión termonuclear."
+          [
+            "Una nova recurrente que expulsa solo una fina capa de hidrógeno dejando intacto el núcleo estelar.",
+            "Un estallido superficial periódico donde la estrella sobrevive intacta tras eyectar gas.",
+            "Una nova clásica en la que la superficie estelar detona sin destruir el remanente.",
+            "Una erupción termonuclear leve en la corteza que no llega a fragmentar el astro.",
+            "Una nova enana causada por inestabilidades térmicas en el disco de acreción sin detonación nuclear.",
+            "Un destello recurrente en sistemas binarios que conserva el núcleo compacto de la estrella."
+          ],
+          [
+            "Una supernova de tipo Ia que desintegra por completo la enana blanca, dispersa hierro y silicio al medio interestelar y alcanza un brillo máximo uniforme.",
+            "La detonación termonuclear total de una estrella compacta sin dejar remanente, enriqueciendo el espacio con metales pesados y brillo estándar.",
+            "Una supernova termonuclear tipo Ia que destruye totalmente la estrella, libera hierro y silicio y posee una luminosidad pico constante.",
+            "El estallido cataclísmico tras rebasar el límite de Chandrasekhar, cuya luminosidad absoluta sirve como candela estándar.",
+            "Una supernova de tipo Ia que pulveriza la enana blanca y genera un pico de brillo homogéneo fundamental en cosmología.",
+            "La desintegración completa de un remanente de carbono y oxígeno con un resplandor calibrable para medir distancias cósmicas."
+          ],
+          [
+            "Una supernova de tipo II causada por el colapso del núcleo de hierro de una estrella supergigante masiva.",
+            "El colapso gravitatorio de una estrella muy masiva que agota su combustible y deja una estrella de neutrones.",
+            "Una supernova por colapso de núcleo (tipo II) tras implosionar una supergigante rica en hidrógeno.",
+            "La muerte violenta de una estrella de decenas de masas solares cuyo brillo máximo varía según su envoltura.",
+            "Una supernova tipo II producida al hundirse el núcleo de una estrella mucho más masiva que el Sol.",
+            "El colapso repentino de una supergigante roja que origina un púlsar sin pico de brillo uniforme."
+          ],
+          [
+            "Una kilonova provocada por la fusión de dos estrellas de neutrones que emite ondas gravitacionales y elementos pesados.",
+            "El choque y coalescencia en espiral de dos remanentes ultradensos que libera ráfagas de rayos gamma y oro.",
+            "Una kilonova originada al colisionar dos estrellas de neutrones en órbita binaria.",
+            "La fusión de dos objetos compactos sin límite de Chandrasekhar que sintetiza metales pesados por captura rápida.",
+            "Una explosión tipo kilonova generada por la colisión de dos estrellas de neutrones.",
+            "Un estallido luminoso provocado por el encuentro de dos estrellas de neutrones tras emitir ondas gravitacionales."
+          ],
+          [
+            "Una hipernova originada por el colapso de una estrella Wolf-Rayet extremadamente masiva hacia un agujero negro.",
+            "El colapso energético de una estrella hipermasiva acompañado de un estallido largo de rayos gamma.",
+            "Una hipernova producida cuando una estrella de decenas de masas solares implosiona en un agujero negro rotatorio.",
+            "La implosión terminal de un astro gigante sin envoltura de hidrógeno hacia un agujero negro estelar.",
+            "El estallido de una estrella Wolf-Rayet que forma un agujero negro mediante una hipernova.",
+            "Un colapso gravitatorio extremo de brillo irregular, muy distinto de las detonaciones termonucleares."
+          ],
+          [
+            "Un magnetar que sufre un terremoto estelar en su corteza y libera una llamarada gigante de rayos gamma.",
+            "Una estrella de neutrones con campo magnético extremo cuyo reajuste cortical emite radiación gamma.",
+            "El estallido magnético de un magnetar joven sin destrucción de la estrella ni brillo estándar.",
+            "La liberación repentina de energía magnética en un remanente aislado sin implicar acreción binaria.",
+            "Un sismo estelar en un magnetar aislado que genera un pulso intenso de rayos X y gamma.",
+            "Una erupción de rayos gamma suaves provocada por la torsión magnética en un objeto supermagnetizado."
+          ]
         ],
         correctRawIndex: 1
       },
       snowman: {
         title: "Muñeco de nieve",
-        question: "Bienvenido a mi cabaña, ¿sabes como me llamo?",
-        rawOptions: [
-          "Olaf",
-          "Copito",
-          "Señor Frío",
-          "Capitán Escarcha"
+        questions: [
+          "Bienvenido a mi cabaña, ¿sabes como me llamo?",
+          "¡Hola viajero! Llevo tiempo vigilando este sendero nevado. Antes de pasar, ¿recuerdas mi nombre?",
+          "Qué alegría ver a alguien por este bosque helado. Dime, ¿sabes cómo me conocen por aquí?",
+          "Antes de cruzar el umbral de mi refugio invernal, tendrás que demostrar que sabes quién soy. ¿Cuál es mi nombre?",
+          "Vaya frío hace ahí fuera, ¿verdad? Entra, pero dime primero si sabes cómo me llamo.",
+          "Nadie entra en mi cabaña del bosque sin saludarme como es debido. ¿Sabes cuál es mi nombre?"
         ],
-        correctName: "Capitán Escarcha"
+        rawOptions: [
+          [
+            "Olaf",
+            "El muñeco amante de los abrazos calentitos",
+            "Señor Olaf",
+            "El alegre muñeco de Arendelle",
+            "Don Olaf",
+            "El muñeco con nariz de zanahoria del reino helado"
+          ],
+          [
+            "Copito de Nieve",
+            "El pequeño guardián blanco de los copos",
+            "Maestro Copito",
+            "El diminuto espíritu de la nevada",
+            "Don Copito",
+            "El muñeco hecho de nieve recién caída"
+          ],
+          [
+            "Jack Escarcha",
+            "El travieso espíritu invernal del bastón helado",
+            "Conde Invierno",
+            "El guardián juvenil del hielo y el viento",
+            "Maestro Escarcha",
+            "El portador del frío polar"
+          ],
+          [
+            "Capitán Escarcha",
+            "El comandante helado de esta cabaña",
+            "Capitán de la Escarcha",
+            "El líder militar del frío invernal",
+            "Gran Capitán Escarcha",
+            "El oficial al mando de las nieves del bosque"
+          ],
+          [
+            "Frosty",
+            "El muñeco que cobra vida con un sombrero mágico",
+            "Don Frosty",
+            "El clásico muñeco de la pipa y la bufanda",
+            "Señor Frosty",
+            "El alegre muñeco del viejo cuento navideño"
+          ],
+          [
+            "Señor Invierno",
+            "El anciano soberano de la estación fría",
+            "Don Invierno",
+            "El caballero de las heladas de diciembre",
+            "Maestro del Invierno",
+            "El patriarca de los bosques nevados"
+          ]
+        ],
+        correctRawIndex: 3
       },
       tv: {
         title: "Televisión",
-        question:
-          "En Cómo entrenar a tu dragón 3, los dragones emigran a un santuario subterráneo donde Desdentao conoce a una dragona blanca que se vuelve invisible con su fuego. ¿Cuál es el lugar y la especie?",
+        questions: [
+          "En Cómo entrenar a tu dragón 3, los dragones emigran a un santuario subterráneo oculto bajo el océano donde Desdentao conoce a una dragona blanca que se vuelve invisible al atravesar su propio fuego. ¿Cuál es el lugar y la especie?",
+          "En el desenlace de la trilogía Cómo entrenar a tu dragón, todas las especies viajan a un refugio bioluminiscente secreto y Desdentao encuentra una compañera albina capaz de camuflarse con su plasma. ¿Cómo se llaman ese reino y su especie?",
+          "En la tercera entrega de Cómo entrenar a tu dragón, Desdentao descubre un hogar oculto para los dragones y se enamora de una dragona blanca que desaparece entre sus llamas. ¿Qué nombre reciben ese santuario y dicha dragona?",
+          "Durante HTTYD 3, los dragones se refugian en un paraíso subterráneo donde habita una dragona blanca con habilidades de camuflaje térmico. ¿Cuál es el lugar y qué especie es ella?",
+          "Al final de HTTYD 3, Hipo y Desdentao hallan el hogar ancestral de los dragones bajo una enorme cascada marina, donde vive una dragona blanca. ¿Cómo se denominan el lugar y su especie?",
+          "¿Qué nombre recibe el reino subterráneo al que se retiran los dragones en HTTYD 3 y a qué especie pertenece la dragona blanca que calienta sus escamas para volverse invisible?"
+        ],
         rawOptions: [
-          "Valle de los Cielos; Pesadilla Monstruosa.",
-          "El Mundo Oculto; Furia Luminosa.",
-          "Cueva de los Ancianos; Skrill.",
-          "Abismo de Drago; Cremallerus."
+          [
+            "La Isla de Berk; Pesadilla Monstruosa.",
+            "El poblado vikingo donde convivían humanos y dragones; Pesadilla Monstruosa.",
+            "La Isla del Dragón; Pesadilla Monstruosa.",
+            "El primer hogar de los jinetes en el norte; Pesadilla Monstruosa.",
+            "Nuevo Berk; Pesadilla Monstruosa.",
+            "El acantilado ancestral de los vikingos; Pesadilla Monstruosa."
+          ],
+          [
+            "El Mundo Oculto; Furia Luminosa.",
+            "El reino bioluminiscente tras la cascada marina; la contraparte blanca y brillante del Furia Nocturna.",
+            "El santuario de El Mundo Oculto; Furia Luminosa.",
+            "La caverna secreta bajo el océano; la dragona albina que desaparece entre su propio plasma.",
+            "El reino de El Mundo Oculto; Furia Luminosa.",
+            "El paraíso subterráneo donde nacieron los dragones; la especie capaz de reflejar su entorno al calentarse."
+          ],
+          [
+            "Vanaheim; Furia Nocturna Albina.",
+            "La isla donde descansan los dragones ancianos; Furia Nocturna Blanca.",
+            "La isla de Vanaheim; Furia del Alba.",
+            "El cementerio sagrado de los dragones; Furia Celeste.",
+            "Vanaheim; Furia Nocturna Plateada.",
+            "El santuario custodiado por los Centinelas; Furia Polar."
+          ],
+          [
+            "El Santuario de Valka; Nadder Mortífero.",
+            "La cueva glacial oculta tras el hielo; Gronckle.",
+            "El refugio helado de Valka; Cremallerus.",
+            "El nido polar protegido por un Alfa gigante; Cortaleña.",
+            "La cueva de Valka; Susurro Mortal.",
+            "El refugio ártico donde vivió la madre de Hipo; Terrible Terror."
+          ],
+          [
+            "La Isla de los Dragones; Skrill.",
+            "La fortaleza flotante del cazador de dragones; Skrill.",
+            "La Fosa Marina; Skrill.",
+            "El bastión naval de los tramperos; Skrill.",
+            "La Gruta del Norte; Skrill.",
+            "La base marítima donde encerraban dragones; Skrill."
+          ],
+          [
+            "Helheim; Ala Cambiante.",
+            "El reino helado de los mitos nórdicos; Ala Cambiante.",
+            "El Nido de Helheim; Ala Cambiante.",
+            "La tierra brumosa del inframundo vikingo; Ala Cambiante.",
+            "El Santuario de Helheim; Ala Cambiante.",
+            "Las profundidades heladas de las leyendas; Ala Cambiante."
+          ]
         ],
         correctRawIndex: 1
       },
       turntableSong: {
         title: "Tocadiscos · Sonido",
-        question:
-          "Un sencillo folk-pop de 2013 incluido en el álbum Midnight Memories, cuyo videoclip recrea fotos familiares de la infancia de sus cinco integrantes, ¿qué canción es y qué pista identifica al grupo sin nombrarlo?",
+        questions: [
+          "Un sencillo folk-pop de 2013 incluido en el álbum Midnight Memories, cuyo videoclip recrea fotografías reales de la infancia de sus cinco integrantes, ¿qué canción es y qué pista identifica al grupo sin nombrarlo?",
+          "Lanzada en 2013 como segundo sencillo de Midnight Memories, esta balada acústica tiene un vídeo oficial donde cobran vida viejos recuerdos familiares de sus cinco miembros. ¿Cuál es el tema y qué descripción corresponde a la banda?",
+          "¿Qué canción de 2013 perteneciente al disco Midnight Memories muestra en su videoclip escenas fotográficas de la niñez de los cinco cantantes, y cuál es la descripción correcta del grupo?",
+          "En 2013 vio la luz un éxito folk-pop del álbum Midnight Memories con un vídeo basado en fotos familiares de sus cinco componentes. ¿De qué tema se trata y cómo se describe a la formación?",
+          "¿Cuál es el tema folk-pop de 2013 del álbum Midnight Memories cuyo vídeo musical reconstruye fotos de infancia de sus cinco integrantes con sus familias, y cómo se define al grupo?",
+          "Pertenece al disco Midnight Memories (2013), destaca por su sonido folk-pop y su videoclip recrea retratos familiares reales de sus cinco miembros cuando eran niños. ¿Qué canción es y qué dato identifica a la banda?"
+        ],
         rawOptions: [
-          "What Makes You Beautiful; quinteto británico formado en la televisión musical en 2010.",
-          '"Story of My Life"; boy band angloirlandesa del álbum Midnight Memories (2013).',
-          "Best Song Ever; banda pop estadounidense de Los Ángeles.",
-          "Drag Me Down; grupo británico surgido en un concurso de talentos."
+          [
+            '"What Makes You Beautiful"; quinteto británico-irlandés surgido en The X Factor en 2010.',
+            "El sencillo debut grabado en una playa de Malibú con una furgoneta naranja; quinteto británico-irlandés de 2010.",
+            '"What Makes You Beautiful"; boy band formada en un concurso musical británico en 2010.',
+            "La canción sobre una chica que no sabe lo hermosa que es; quinteto pop creado en Reino Unido en 2010.",
+            '"What Makes You Beautiful"; formación juvenil angloirlandesa debutante en 2011.',
+            "El éxito veraniego de playa del álbum Up All Night; banda pop de cinco integrantes formada en 2010."
+          ],
+          [
+            '"Story of My Life"; boy band angloirlandesa del álbum Midnight Memories (2013).',
+            "El tema del cuarto oscuro lleno de fotos colgadas que cobran vida; quinteto vocal angloirlandés de 2013.",
+            '"Story of My Life"; banda pop angloirlandesa autora de Midnight Memories (2013).',
+            "La balada sobre escribir la historia de su vida en la pared; grupo juvenil angloirlandés de Midnight Memories (2013).",
+            '"Story of My Life"; quinteto británico-irlandés intérprete de Midnight Memories (2013).',
+            "El himno nostálgico con retratos familiares en blanco y negro; formación pop angloirlandesa de 2013."
+          ],
+          [
+            '"Little Things"; cuarteto vocal británico conocido por sus baladas acústicas.',
+            "La balada íntima en blanco y negro dentro de un estudio de grabación; banda pop-rock británica.",
+            '"Little Things"; quinteto irlandés de música folk y pop acústico.',
+            "La canción acústica coescrita por Ed Sheeran sobre los pequeños detalles; agrupación juvenil británica.",
+            '"Little Things"; grupo pop británico de guitarras acústicas.',
+            "El tema lento grabado alrededor de un micrófono de estudio; formación vocal londinense."
+          ],
+          [
+            '"Night Changes"; quinteto angloirlandés que alcanzó fama mundial tras un talent show.',
+            "El vídeo en primera persona de una cita romántica que acaba en desastre; banda pop británica de cinco miembros.",
+            '"Night Changes"; grupo vocal de Reino Unido e Irlanda formado en 2010.',
+            "La canción sobre cómo cambia la noche al hacerse mayor; quinteto pop juvenil nacido en televisión.",
+            '"Night Changes"; formación angloirlandesa de pop contemporáneo.',
+            "El último sencillo con los cinco integrantes originales en una pista de hielo y un restaurante; grupo angloirlandés."
+          ],
+          [
+            '"Best Song Ever"; banda pop estadounidense originaria de Los Ángeles.',
+            "El videoclip donde los integrantes se disfrazan de ejecutivos y coreógrafos; quinteto norteamericano de pop juvenil.",
+            '"Best Song Ever"; agrupación musical californiana formada en 2010.',
+            "El tema bailable que abre la película documental This Is Us; grupo pop estadounidense de cinco vocalistas.",
+            '"Best Song Ever"; formación pop de Estados Unidos con varios discos platino.',
+            "La canción sobre haber bailado toda la noche con el mejor tema del mundo; quinteto pop norteamericano."
+          ],
+          [
+            '"Drag Me Down"; cuarteto británico de pop-rock surgido en un concurso televisivo.',
+            "El vídeo grabado en el Centro Espacial Johnson de la NASA con trajes de astronauta; banda británica de cuatro integrantes.",
+            '"Drag Me Down"; grupo vocal del Reino Unido con éxitos internacionales.',
+            "El primer sencillo lanzado tras quedarse con cuatro miembros; formación pop británica creada en 2010.",
+            '"Drag Me Down"; banda pop-rock angloirlandesa de mediados de los 2010.',
+            "La canción sobre nadie pudiendo derribarlos ambientada entre cohetes espaciales; cuarteto británico."
+          ]
         ],
         correctRawIndex: 1
       },
       sofa: {
         title: "Sofá",
-        question:
-          "Mido la espera sin reloj y alumbro sin tener llama;\n\ncrezco en silencio cada vez que la fiesta nos reclama,\n\ny al llegar el gran día, mi última luz se apaga.",
+        questions: [
+          "Mido la espera sin reloj y alumbro sin tener llama;\n\ncrezco en silencio cada domingo antes de la gran fiesta,\n\ny al llegar el día esperado, mi última luz se apaga.",
+          "Cuento cuatro semanas sin agujas y brillo sin echar humo;\n\nsumo una luz cada vez que se acerca el festejo,\n\ny cuando llega la celebración, mi postrer destello se extingue.",
+          "Sin ser reloj marco una cuenta atrás y sin fuego doy claridad;\n\naumento mi resplandor poco a poco en círculo verde,\n\ny al cumplirse la fecha señalada, apago mi última luz.",
+          "Guardo la espera sin manecillas e ilumino sin arder;\n\nvoy creciendo en calma con cada paso hacia diciembre,\n\ny en el gran día, mi última luminaria se consume.",
+          "No tengo agujas ni péndulo, pero anuncio lo que viene;\n\ncada semana sumo claridad sobre ramas en círculo,\n\ny al llegar la Navidad, mi última luz se detiene.",
+          "De cuatro pasos se compone mi paciente cuenta atrás;\n\nenciendo una esperanza cada domingo de espera,\n\ny cuando nace la fiesta, apago mi brillo final."
+        ],
         rawOptions: [
-          "La estrella de Belén",
-          "La corona de Adviento",
-          "El belén",
-          "El turrón"
+          [
+            "El calendario de Adviento",
+            "La caja de cartón con veinticuatro ventanitas de diciembre",
+            "Un calendario de Adviento",
+            "El tablero numerado que guarda sorpresas día a día",
+            "El tradicional calendario de Adviento",
+            "La cuenta atrás de papel que se abre cada mañana"
+          ],
+          [
+            "La corona de Adviento",
+            "El aro de ramas perennes con cuatro velas dominicales",
+            "La tradicional corona de Adviento",
+            "El círculo verde que enciende una llama cada semana hasta Navidad",
+            "La corona navideña de Adviento",
+            "El centro de mesa circular de cuatro cirios previos a Nochebuena"
+          ],
+          [
+            "El árbol de Navidad",
+            "El abeto decorado con guirnaldas y una estrella en la cima",
+            "El abeto de Navidad",
+            "El pino invernal que preside el salón lleno de regalos",
+            "Un árbol navideño iluminado",
+            "El símbolo verde coronado de luces y bolas brillantes"
+          ],
+          [
+            "La estrella de Belén",
+            "El astro luminoso que guio a los magos desde Oriente",
+            "La estrella de Oriente",
+            "El destello celestial sobre el portal",
+            "El lucero de Belén",
+            "La luz del firmamento que marcó el camino hacia el pesebre"
+          ],
+          [
+            "El portal de Belén",
+            "La maqueta con figuras de barro del nacimiento",
+            "El nacimiento de Navidad",
+            "El pesebre con musgo, pastores y animales",
+            "Un belén navideño",
+            "La representación en miniatura de la escena navideña"
+          ],
+          [
+            "El reloj de Nochevieja",
+            "La esfera de la Puerta del Sol que marca el cambio de año",
+            "Las campanadas de fin de año",
+            "El mecanismo que anuncia las doce uvas de medianoche",
+            "El carillón de medianoche",
+            "El cronómetro de las últimas doce campanadas de diciembre"
+          ]
         ],
         correctRawIndex: 1
       },
       cake: {
         title: "Tarta · Velas 21",
-        question:
+        questions: [
           "Empieza con un primer aliento y avanza entre cambios, recuerdos y decisiones, sin tener cuerpo físico ni detenerse ante nada. ¿A qué nos referimos?",
+          "Nace con el primer respiro y camina entre experiencias, memorias y elecciones, careciendo de forma tangible y sin pausar jamás su marcha. ¿Qué es?",
+          "Comienza al tomar aire por primera vez y transcurre entre etapas, vivencias y caminos elegidos, sin materia física ni freno posible. ¿De qué hablamos?",
+          "Arranca con un primer suspiro y fluye entre aprendizajes, recuerdos y pasos dados, sin cuerpo que tocar ni pausa que la detenga. ¿Cuál es la respuesta?",
+          "Se inicia con el primer latido y crece entre instantes, decisiones y huellas invisibles, sin poder tocarse ni volver atrás. ¿Qué es?",
+          "Despierta con el primer aire y avanza sin forma material sumando años, historias y caminos recorridos. ¿A qué se refiere?"
+        ],
         rawOptions: [
-          "El eco",
-          "La vida",
-          "La sombra",
-          "El horizonte"
+          [
+            "El tiempo",
+            "El tic-tac invisible que todo lo envejece",
+            "El paso del tiempo",
+            "La dimensión intangible medida por relojes y calendarios",
+            "El flujo del tiempo",
+            "El transcurrir imparable de las horas y los años"
+          ],
+          [
+            "La vida",
+            "El viaje irrepetible desde el nacimiento hasta el final",
+            "La propia vida",
+            "La existencia que se construye con cada paso y cada elección",
+            "Nuestra vida",
+            "El camino intangible que recorremos desde el primer respiro"
+          ],
+          [
+            "La memoria",
+            "El archivo mental donde guardamos el pasado",
+            "Nuestros recuerdos",
+            "La huella invisible de todo lo vivido",
+            "La memoria humana",
+            "La capacidad de revivir instantes que ya pasaron"
+          ],
+          [
+            "El destino",
+            "El rumbo escrito hacia el mañana",
+            "Nuestro destino",
+            "El desenlace hacia el que parecen guiar nuestros pasos",
+            "El propio destino",
+            "El horizonte inevitable que aguarda en el futuro"
+          ],
+          [
+            "El pensamiento",
+            "La voz silenciosa que habita en la mente",
+            "La mente humana",
+            "El flujo constante de ideas e imaginación",
+            "Nuestros pensamientos",
+            "La actividad invisible que ocurre dentro de nuestra cabeza"
+          ],
+          [
+            "El alma",
+            "La esencia inmaterial que define nuestro ser",
+            "El espíritu humano",
+            "La chispa interior que no puede verse ni tocarse",
+            "Nuestro espíritu",
+            "El núcleo intangible de nuestras emociones y conciencia"
+          ]
         ],
         correctRawIndex: 1
       }
@@ -235,6 +540,8 @@
       calibrated: false,
       currentDpr: 1
     },
+    pulso: MAX_PULSOS,
+    runCount: 0,
     quest: {
       saturnSolved: false,
       snowmanSolved: false,
@@ -339,6 +646,25 @@
       return state.doorUnlockedOverride;
     }
     return nowUnixSeconds() >= Number(state.theme.unlockUnixTime || 0);
+  };
+
+  // ============================================
+  // Control silencioso de pulsos por fase
+  // ============================================
+  const resetPulso = () => {
+    state.pulso = MAX_PULSOS;
+  };
+
+  const registerPulso = () => {
+    if (!state.isCurrentlyOpen || state.viewMode === "transitioning") return false;
+    state.pulso -= 1;
+    if (state.pulso <= 0) {
+      closeQuizModal();
+      resetQuestFromStart();
+      showToast(CONTENT.toasts.snowmanMaxClicks);
+      return true;
+    }
+    return false;
   };
 
   // ============================================
@@ -493,6 +819,8 @@
   };
 
   const resetQuestFromStart = () => {
+    state.runCount += 1;
+    resetPulso();
     state.quest = {
       saturnSolved: false,
       snowmanSolved: false,
@@ -671,7 +999,7 @@
         50% { background-position: 100% 50%; filter: brightness(1.18); }
         100% { background-position: 0% 50%; filter: brightness(0.92); }
       }
-	  #${CONTAINER_ID} {
+      #${CONTAINER_ID} {
         position: fixed;
         inset: 0;
         width: 100vw;
@@ -947,12 +1275,48 @@
     state.modalEl?.classList.remove("is-open");
   };
 
+  // Selecciona la pregunta y las variantes de cada opción:
+  // - Primera partida (state.runCount === 0): índice 0 fijo en pregunta y en cada opción.
+  // - Reinicios posteriores (state.runCount > 0): índice aleatorio independiente para la pregunta y para cada opción.
+  const resolveRiddleVariant = (riddle) => {
+    const qList = Array.isArray(riddle.questions) ? riddle.questions : [riddle.question];
+    const isFirstRun = state.runCount === 0;
+
+    const qIdx = isFirstRun ? 0 : Math.floor(Math.random() * qList.length);
+    const chosenQuestion = qList[qIdx] ?? qList[0];
+
+    const chosenOptions = riddle.rawOptions.map((optEntry) => {
+      if (Array.isArray(optEntry)) {
+        const oIdx = isFirstRun ? 0 : Math.floor(Math.random() * optEntry.length);
+        return optEntry[oIdx] ?? optEntry[0];
+      }
+      return optEntry;
+    });
+
+    return {
+      question: chosenQuestion,
+      rawOptions: chosenOptions,
+      correctRawIndex: riddle.correctRawIndex
+    };
+  };
+
   const buildShuffledOptions = (rawOptions, correctRawIndex) => {
     const letters = ["A", "B", "C", "D"];
-    const items = rawOptions.map((text, idx) => ({
-      text,
-      isCorrect: idx === correctRawIndex
-    }));
+    const correctItem = {
+      text: rawOptions[correctRawIndex],
+      isCorrect: true
+    };
+
+    const distractors = rawOptions
+      .map((text, idx) => ({ text, isCorrect: false, idx }))
+      .filter((item) => item.idx !== correctRawIndex);
+
+    for (let i = distractors.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [distractors[i], distractors[j]] = [distractors[j], distractors[i]];
+    }
+
+    const items = [correctItem, ...distractors.slice(0, 3)];
 
     for (let i = items.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -965,24 +1329,26 @@
     }));
   };
 
-  const openQuizModal = ({ title, question, rawOptions, correctRawIndex, onSuccess, onExit }) => {
+  const openQuizModal = ({ riddle, onSuccess, onExit }) => {
     const modal = ensureQuizModal();
     const titleEl = modal.querySelector("#sq-modal-title");
     const qEl = modal.querySelector("#sq-modal-question");
     const optsEl = modal.querySelector("#sq-modal-options");
     const actionsEl = modal.querySelector("#sq-modal-actions");
 
+    const variant = resolveRiddleVariant(riddle);
+
     state.modalCancelCallback = () => {
       returnCameraToStart();
       onExit?.();
     };
 
-    titleEl.textContent = title;
-    qEl.textContent = question;
+    titleEl.textContent = riddle.title;
+    qEl.textContent = variant.question;
     optsEl.innerHTML = "";
     actionsEl.innerHTML = "";
 
-    const shuffled = buildShuffledOptions(rawOptions, correctRawIndex);
+    const shuffled = buildShuffledOptions(variant.rawOptions, variant.correctRawIndex);
 
     shuffled.forEach((opt) => {
       const btn = document.createElement("button");
@@ -992,6 +1358,7 @@
       btn.addEventListener("click", () => {
         closeQuizModal();
         if (opt.isCorrect) {
+          resetPulso();
           returnCameraToStart();
           onSuccess?.();
         } else {
@@ -1013,18 +1380,34 @@
     const actionsEl = modal.querySelector("#sq-modal-actions");
 
     const r = CONTENT.riddles.snowman;
+    const variant = resolveRiddleVariant(r);
 
     state.modalCancelCallback = () => {
       returnCameraToStart();
     };
 
     titleEl.textContent = r.title;
-    qEl.textContent = r.question;
+    qEl.textContent = variant.question;
     optsEl.innerHTML = "";
     actionsEl.innerHTML = "";
 
     const letters = ["A", "B", "C", "D"];
-    const shuffled = r.rawOptions.map((name) => ({ name }));
+    const correctItem = {
+      name: variant.rawOptions[variant.correctRawIndex],
+      isCorrect: true
+    };
+
+    const distractors = variant.rawOptions
+      .map((name, idx) => ({ name, isCorrect: false, idx }))
+      .filter((item) => item.idx !== variant.correctRawIndex);
+
+    for (let i = distractors.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [distractors[i], distractors[j]] = [distractors[j], distractors[i]];
+    }
+
+    const shuffled = [correctItem, ...distractors.slice(0, 3)];
+
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
@@ -1036,7 +1419,7 @@
       btn.className = "sq-opt-btn";
       btn.textContent = `${letters[idx] || String(idx + 1)}) ${item.name}`;
       btn.addEventListener("click", () => {
-        openSnowmanThanksModal(item.name, item.name === r.correctName);
+        openSnowmanThanksModal(item.name, item.isCorrect);
       });
       optsEl.appendChild(btn);
     });
@@ -1057,7 +1440,7 @@
       returnCameraToStart();
     };
 
-	const wrongMovieLines = CONTENT.toasts.snowmanMovieLineWrong;
+    const wrongMovieLines = CONTENT.toasts.snowmanMovieLineWrong;
     const movieText = isFirstQuestionCorrect
       ? CONTENT.toasts.snowmanMovieLine
       : Array.isArray(wrongMovieLines) && wrongMovieLines.length > 0
@@ -1071,7 +1454,7 @@
 
     const choices = [
       { label: "Gracias", isNamedCorrect: false, isRespectful: false },
-      { label: `Gracias ${selectedName}`, isNamedCorrect: selectedName === r.correctName, isRespectful: true }
+      { label: `Gracias ${selectedName}`, isNamedCorrect: isFirstQuestionCorrect, isRespectful: true }
     ];
 
     choices.forEach((ch) => {
@@ -1084,6 +1467,7 @@
         returnCameraToStart();
         if (ch.isNamedCorrect) {
           state.quest.snowmanSolved = true;
+          resetPulso();
           syncSnowmanVisuals();
           showToast(CONTENT.toasts.snowmanSuccess);
         } else if (!ch.isRespectful) {
@@ -1133,6 +1517,7 @@
     okBtn.textContent = confirmText || "Encender";
     okBtn.addEventListener("click", () => {
       closeQuizModal();
+      resetPulso();
       returnCameraToStart();
       onConfirm?.();
     });
@@ -1364,7 +1749,6 @@
       }
     };
 
-    // Madera PBR (Mapa de color + Mapa de relieve real en escala de grises)
     const makeWoodPair = (baseHex, grainHex, knotHex, plankLines = 6, repeatX = 1, repeatY = 1) => {
       const c = document.createElement("canvas");
       const b = document.createElement("canvas");
@@ -1398,11 +1782,11 @@
         bCtx.fillStyle = i % 2 === 0 ? "#9e9e9e" : "#626262";
         bCtx.globalAlpha = alpha * 1.45;
         bCtx.beginPath();
-        bCtx.moveTo(0, y);
-        bCtx.bezierCurveTo(120, cy1, 260, cy2, 384, y);
-        bCtx.lineTo(384, y + h);
-        bCtx.lineTo(0, y + h);
-        bCtx.closePath();
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(120, cy1, 260, cy2, 384, y);
+        ctx.lineTo(384, y + h);
+        ctx.lineTo(0, y + h);
+        ctx.closePath();
         bCtx.fill();
       }
 
@@ -1451,7 +1835,6 @@
       };
     };
 
-    // Piedra PBR (Color + Relieve alto en los bloques y bajo en las juntas de mortero)
     const makeStonePair = () => {
       const c = document.createElement("canvas");
       const b = document.createElement("canvas");
@@ -1518,7 +1901,6 @@
       };
     };
 
-    // Tejido PBR (Entrelazado textil + micro-relieve de trama)
     const makeFabricPair = (baseHex, threadHex) => {
       const c = document.createElement("canvas");
       const b = document.createElement("canvas");
@@ -1556,7 +1938,6 @@
       };
     };
 
-    // Alfombra PBR (Anillos tejidos + relieve de flecos y bordado)
     const makeRugPair = () => {
       const c = document.createElement("canvas");
       const b = document.createElement("canvas");
@@ -1605,7 +1986,6 @@
       };
     };
 
-    // Nieve PBR (Ondulaciones de viento + cristales brillantes)
     const makeSnowPair = () => {
       const c = document.createElement("canvas");
       const b = document.createElement("canvas");
@@ -1863,7 +2243,7 @@
   };
 
   // ============================================
-  // Muñeco de nieve (Capitán Escarcha) con nariz de zanahoria y collar con copo de nieve
+  // Muñeco de nieve (Capitán Escarcha)
   // ============================================
   const createSnowmanGroup = (THREE, tex) => {
     const group = new THREE.Group();
@@ -2491,7 +2871,7 @@
     moonGroup.add(moonCore, moonHalo);
     scene.add(moonGroup);
 
-	state.planets = [];
+    state.planets = [];
 
     const saturn = createPlanet(THREE, {
       radius: 1.4,
@@ -3410,7 +3790,7 @@
   };
 
   // ============================================
-  // Escena Interior con Fuego Texturizado, Montañas de Alta Resolución, Cumpleaños y Encendedor Oculto
+  // Escena Interior
   // ============================================
   const buildInteriorScene = (THREE, tex) => {
     const scene = new THREE.Scene();
@@ -4090,12 +4470,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.saturn;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.saturn,
       onSuccess: () => {
         state.quest.saturnSolved = true;
         showToast(CONTENT.toasts.saturnSuccess);
@@ -4137,6 +4513,7 @@
       return;
     }
     if (state.viewMode !== "exterior") return;
+    resetPulso();
     state.cameraFocus.active = false;
     state.viewMode = "transitioning";
     state.transitionProgress = 0;
@@ -4188,12 +4565,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.tv;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.tv,
       onSuccess: () => {
         state.quest.tvSolved = true;
         showToast(CONTENT.toasts.tvSuccess);
@@ -4232,12 +4605,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.turntableSong;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.turntableSong,
       onSuccess: () => {
         state.quest.turntableSongSolved = true;
         showToast(CONTENT.toasts.turntableSongSuccess);
@@ -4262,12 +4631,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.sofa;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.sofa,
       onSuccess: () => {
         state.quest.sofaSolved = true;
         syncSofaGlowVisuals();
@@ -4285,12 +4650,8 @@
       return;
     }
 
-    const r = CONTENT.riddles.cake;
     openQuizModal({
-      title: r.title,
-      question: r.question,
-      rawOptions: r.rawOptions,
-      correctRawIndex: r.correctRawIndex,
+      riddle: CONTENT.riddles.cake,
       onSuccess: () => {
         const uniquePrize = drawUniquePrize();
         if (uniquePrize === null) {
@@ -4747,6 +5108,9 @@
 
     container.addEventListener("pointerdown", (e) => {
       if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+
+      syncOpenState();
+      if (registerPulso()) return;
 
       const ndc = getNormalizedPointer(e.clientX, e.clientY);
       state.pointer.set(ndc.x, ndc.y);
