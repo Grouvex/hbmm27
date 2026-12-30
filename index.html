@@ -7,6 +7,7 @@
   const STORAGE_KEY = "seasonal_system_motion_v18";
   const STYLE_ID = "seasonal-winter3d-styles";
   const BTN_ID = "seasonal-motion-toggle";
+  const RESET_CAM_BTN_ID = "seasonal-reset-cam-btn";
   const BACK_BTN_ID = "seasonal-exit-cabin-btn";
   const CONTAINER_ID = "seasonal-three-container";
   const FADE_ID = "seasonal-white-fade";
@@ -494,6 +495,7 @@
 
   const PAUSE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>`;
   const PLAY_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.8v14.4c0 .8.9 1.3 1.5.8l11.2-7.2c.6-.4.6-1.2 0-1.6L8.5 4c-.6-.5-1.5 0-1.5.8z"/></svg>`;
+  const RESET_CAM_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/></svg>`;
 
   const winterTheme = {
     name: "winter_night_cottage",
@@ -530,6 +532,7 @@
     modalEl: null,
     modalCancelCallback: null,
     buttonEl: null,
+    resetCamBtnEl: null,
     backBtnEl: null,
     hrObserver: null,
     pollTimer: null,
@@ -561,6 +564,19 @@
       pos: null,
       lookAt: null,
       progress: 0
+    },
+    camCtrl: {
+      active: false,
+      mode: null, // "orbit" | "pan"
+      didDrag: false,
+      pointerId: null,
+      startX: 0,
+      startY: 0,
+      lastX: 0,
+      lastY: 0,
+      pinchDist: 0,
+      target: null,
+      spherical: null
     },
     THREE: null,
     renderer: null,
@@ -924,6 +940,58 @@
     };
   };
 
+  // ============================================
+  // Límites y sincronización de cámara libre
+  // ============================================
+  const syncCamCtrlFromCamera = (lookAtVec) => {
+    if (!state.camera || !state.THREE || !state.camCtrl.target || !state.camCtrl.spherical) return;
+    if (lookAtVec) {
+      state.camCtrl.target.set(lookAtVec.x, lookAtVec.y, lookAtVec.z);
+    }
+    const offset = state.scratch.vecC.copy(state.camera.position).sub(state.camCtrl.target);
+    if (offset.lengthSq() < 0.0001) offset.set(0, 1, 5);
+    state.camCtrl.spherical.setFromVector3(offset);
+  };
+
+  const applyCameraBounds = () => {
+    if (!state.camera || !state.THREE || !state.camCtrl.target || !state.camCtrl.spherical) return;
+    const THREE = state.THREE;
+    const t = state.camCtrl.target;
+    const s = state.camCtrl.spherical;
+
+    if (state.viewMode === "exterior") {
+      t.x = THREE.MathUtils.clamp(t.x, -16, 16);
+      t.y = THREE.MathUtils.clamp(t.y, 0.5, 16);
+      t.z = THREE.MathUtils.clamp(t.z, -24, 10);
+
+      s.radius = THREE.MathUtils.clamp(s.radius, 3.2, 34);
+      s.phi = THREE.MathUtils.clamp(s.phi, 0.18, Math.PI * 0.485);
+
+      const offset = state.scratch.vecC.setFromSpherical(s);
+      state.camera.position.copy(t).add(offset);
+      state.camera.position.y = Math.max(0.8, state.camera.position.y);
+      state.camera.position.x = THREE.MathUtils.clamp(state.camera.position.x, -38, 38);
+      state.camera.position.z = THREE.MathUtils.clamp(state.camera.position.z, -38, 32);
+    } else if (state.viewMode === "interior") {
+      t.x = THREE.MathUtils.clamp(t.x, -5.2, 5.2);
+      t.y = THREE.MathUtils.clamp(t.y, 0.5, 4.4);
+      t.z = THREE.MathUtils.clamp(t.z, -6.2, 5.2);
+
+      s.radius = THREE.MathUtils.clamp(s.radius, 1.4, 9.8);
+      s.phi = THREE.MathUtils.clamp(s.phi, 0.25, Math.PI * 0.49);
+
+      const offset = state.scratch.vecC.setFromSpherical(s);
+      state.camera.position.copy(t).add(offset);
+
+      // Mantener siempre dentro de las paredes de la cabaña
+      state.camera.position.x = THREE.MathUtils.clamp(state.camera.position.x, -6.2, 6.2);
+      state.camera.position.y = THREE.MathUtils.clamp(state.camera.position.y, 0.65, 5.3);
+      state.camera.position.z = THREE.MathUtils.clamp(state.camera.position.z, -6.7, 7.6);
+    }
+
+    state.camera.lookAt(t);
+  };
+
   const applyCameraForCurrentMode = () => {
     if (!state.camera) return;
     const m = getResponsiveCameraMetrics();
@@ -934,9 +1002,11 @@
     if (state.viewMode === "exterior") {
       state.camera.position.set(m.exteriorPos.x, m.exteriorPos.y, m.exteriorPos.z);
       state.camera.lookAt(m.exteriorLookAt.x, m.exteriorLookAt.y, m.exteriorLookAt.z);
+      syncCamCtrlFromCamera(m.exteriorLookAt);
     } else if (state.viewMode === "interior") {
       state.camera.position.set(m.interiorPos.x, m.interiorPos.y, m.interiorPos.z);
       state.camera.lookAt(m.interiorLookAt.x, m.interiorLookAt.y, m.interiorLookAt.z);
+      syncCamCtrlFromCamera(m.interiorLookAt);
     }
   };
 
@@ -1006,10 +1076,13 @@
         height: 100dvh;
         z-index: 0;
         pointer-events: auto;
-        cursor: default;
+        cursor: grab;
         touch-action: none;
         user-select: none;
         -webkit-user-select: none;
+      }
+      #${CONTAINER_ID}:active {
+        cursor: grabbing;
       }
       #${CONTAINER_ID} canvas {
         display: block;
@@ -1170,7 +1243,7 @@
       hr.seasonal-hr-modern.seasonal-hr-motion {
         animation: seasonalModernHr 4.2s ease-in-out infinite;
       }
-      #${BTN_ID}, #${BACK_BTN_ID} {
+      #${BTN_ID}, #${RESET_CAM_BTN_ID}, #${BACK_BTN_ID} {
         position: fixed;
         bottom: max(14px, env(safe-area-inset-bottom, 14px));
         z-index: 9999;
@@ -1196,9 +1269,14 @@
         width: 42px;
         padding: 0;
       }
-      #${BACK_BTN_ID} {
+      #${RESET_CAM_BTN_ID} {
         left: max(14px, env(safe-area-inset-left, 14px));
-        max-width: calc(100vw - 84px);
+        width: 42px;
+        padding: 0;
+      }
+      #${BACK_BTN_ID} {
+        left: calc(max(14px, env(safe-area-inset-left, 14px)) + 50px);
+        max-width: calc(100vw - 134px);
         padding: 0 14px;
         white-space: nowrap;
         overflow: hidden;
@@ -1209,12 +1287,12 @@
         display: inline-flex;
       }
       @media (hover: hover) {
-        #${BTN_ID}:hover, #${BACK_BTN_ID}:hover {
+        #${BTN_ID}:hover, #${RESET_CAM_BTN_ID}:hover, #${BACK_BTN_ID}:hover {
           transform: translateY(-1px) scale(1.04);
           background: rgba(24, 29, 44, 0.94);
         }
       }
-      #${BTN_ID}:active, #${BACK_BTN_ID}:active {
+      #${BTN_ID}:active, #${RESET_CAM_BTN_ID}:active, #${BACK_BTN_ID}:active {
         transform: scale(0.96);
       }
       #${BTN_ID}.is-paused {
@@ -1275,9 +1353,6 @@
     state.modalEl?.classList.remove("is-open");
   };
 
-  // Selecciona la pregunta y las variantes de cada opción:
-  // - Primera partida (state.runCount === 0): índice 0 fijo en pregunta y en cada opción.
-  // - Reinicios posteriores (state.runCount > 0): índice aleatorio independiente para la pregunta y para cada opción.
   const resolveRiddleVariant = (riddle) => {
     const qList = Array.isArray(riddle.questions) ? riddle.questions : [riddle.question];
     const isFirstRun = state.runCount === 0;
@@ -1535,7 +1610,7 @@
   };
 
   // ============================================
-  // Motor de Texturas PBR Procedimentales (Color + BumpMap + EnvMap)
+  // Motor de Texturas PBR Procedimentales
   // ============================================
   const configureTex = (THREE, canvas, { repeatX = 1, repeatY = 1, repeat = false, isSRGB = true } = {}) => {
     const tex = new THREE.CanvasTexture(canvas);
@@ -1782,11 +1857,11 @@
         bCtx.fillStyle = i % 2 === 0 ? "#9e9e9e" : "#626262";
         bCtx.globalAlpha = alpha * 1.45;
         bCtx.beginPath();
-        ctx.moveTo(0, y);
+        bCtx.moveTo(0, y);
         ctx.bezierCurveTo(120, cy1, 260, cy2, 384, y);
-        ctx.lineTo(384, y + h);
-        ctx.lineTo(0, y + h);
-        ctx.closePath();
+        bCtx.lineTo(384, y + h);
+        bCtx.lineTo(0, y + h);
+        bCtx.closePath();
         bCtx.fill();
       }
 
@@ -4738,6 +4813,7 @@
     state.camera.updateProjectionMatrix();
     state.camera.position.set(m.exteriorPos.x, m.exteriorPos.y, m.exteriorPos.z);
     state.camera.lookAt(m.exteriorLookAt.x, m.exteriorLookAt.y, m.exteriorLookAt.z);
+    syncCamCtrlFromCamera(m.exteriorLookAt);
   };
 
   const calibrateAdaptiveResolution = (dt) => {
@@ -4874,11 +4950,18 @@
       }
 
       if (state.viewMode === "exterior" && state.cameraFocus.active && state.cameraFocus.pos && state.cameraFocus.lookAt) {
-        state.camera.position.lerp(state.cameraFocus.pos, Math.min(1, dt * 5.0));
-        state.camera.lookAt(state.cameraFocus.lookAt);
+        const lerpAlpha = Math.min(1, dt * 5.0);
+        state.camera.position.lerp(state.cameraFocus.pos, lerpAlpha);
+        if (state.camCtrl.target) {
+          state.camCtrl.target.lerp(state.cameraFocus.lookAt, lerpAlpha);
+          state.camera.lookAt(state.camCtrl.target);
+        } else {
+          state.camera.lookAt(state.cameraFocus.lookAt);
+        }
         if (state.camera.position.distanceToSquared(state.cameraFocus.pos) < 0.001) {
           state.camera.position.copy(state.cameraFocus.pos);
           state.camera.lookAt(state.cameraFocus.lookAt);
+          syncCamCtrlFromCamera(state.cameraFocus.lookAt);
           state.cameraFocus.active = false;
         }
       }
@@ -4929,11 +5012,18 @@
       state.renderer.render(state.exteriorScene, state.camera);
     } else if (state.viewMode === "interior") {
       if (state.cameraFocus.active && state.cameraFocus.pos && state.cameraFocus.lookAt) {
-        state.camera.position.lerp(state.cameraFocus.pos, Math.min(1, dt * 5.0));
-        state.camera.lookAt(state.cameraFocus.lookAt);
+        const lerpAlpha = Math.min(1, dt * 5.0);
+        state.camera.position.lerp(state.cameraFocus.pos, lerpAlpha);
+        if (state.camCtrl.target) {
+          state.camCtrl.target.lerp(state.cameraFocus.lookAt, lerpAlpha);
+          state.camera.lookAt(state.camCtrl.target);
+        } else {
+          state.camera.lookAt(state.cameraFocus.lookAt);
+        }
         if (state.camera.position.distanceToSquared(state.cameraFocus.pos) < 0.001) {
           state.camera.position.copy(state.cameraFocus.pos);
           state.camera.lookAt(state.cameraFocus.lookAt);
+          syncCamCtrlFromCamera(state.cameraFocus.lookAt);
           state.cameraFocus.active = false;
         }
       }
@@ -5017,244 +5107,353 @@
     }
   };
 
-  const setupThreeScene = async () => {
-    if (state.renderer) return;
+  // ============================================
+  // Eventos de ratón / táctil (con movimiento de cámara sin gastar pulsos)
+  // ============================================
+  const activeTouches = new Map();
+
+  const onPointerDown = (e) => {
+    if (!state.camera || !state.raycaster) return;
+    if (e.target.closest?.(`#${BTN_ID}, #${RESET_CAM_BTN_ID}, #${BACK_BTN_ID}, #${QUIZ_MODAL_ID}`)) return;
+    if (state.modalEl?.classList.contains("is-open")) return;
+    if (state.viewMode === "transitioning") return;
+
+    // Registro táctil para pinch-to-zoom
+    if (e.pointerType === "touch") {
+      activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouches.size === 2) {
+        const pts = [...activeTouches.values()];
+        state.camCtrl.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        state.camCtrl.active = false;
+        state.camCtrl.didDrag = true;
+        return;
+      }
+    }
+
+    const ndc = getNormalizedPointer(e.clientX, e.clientY);
+    state.pointer.set(ndc.x, ndc.y);
+    state.raycaster.setFromCamera(state.pointer, state.camera);
+
+    // 1. Arrastrar encendedor en el interior (solo si toca el encendedor)
+    if (
+      state.viewMode === "interior" &&
+      state.quest.sofaSolved &&
+      !state.quest.cakeCandlesLit &&
+      state.lighterHitboxes.length > 0 &&
+      e.button !== 2
+    ) {
+      const lighterHits = state.raycaster.intersectObjects(state.lighterHitboxes, true);
+      if (lighterHits.length > 0) {
+        state.draggingLighter = true;
+        state.cameraFocus.active = false;
+        state.camCtrl.active = false;
+        showToast(CONTENT.toasts.lighterGrabbed);
+        return;
+      }
+    }
+
+    // 2. Iniciar posible movimiento de cámara (orbit o pan con botón derecho / shift)
+    state.camCtrl.active = true;
+    state.camCtrl.pointerId = e.pointerId;
+    state.camCtrl.mode = e.button === 2 || e.shiftKey ? "pan" : "orbit";
+    state.camCtrl.didDrag = false;
+    state.camCtrl.startX = e.clientX;
+    state.camCtrl.startY = e.clientY;
+    state.camCtrl.lastX = e.clientX;
+    state.camCtrl.lastY = e.clientY;
+  };
+
+  const onPointerMove = (e) => {
+    if (!state.camera || !state.raycaster) return;
+
+    // 1. Si está arrastrando el encendedor
+    if (state.draggingLighter && state.lighterGroup && state.viewMode === "interior") {
+      const ndc = getNormalizedPointer(e.clientX, e.clientY);
+      state.pointer.set(ndc.x, ndc.y);
+      state.raycaster.setFromCamera(state.pointer, state.camera);
+
+      const targetPoint = state.scratch.vecA;
+      if (state.raycaster.ray.intersectPlane(state.scratch.dragPlane, targetPoint)) {
+        state.lighterGroup.position.set(
+          Math.max(-5.8, Math.min(5.8, targetPoint.x)),
+          0.72,
+          Math.max(-6.5, Math.min(2.2, targetPoint.z))
+        );
+      }
+      return;
+    }
+
+    // 2. Pinch-to-zoom con dos dedos
+    if (e.pointerType === "touch" && activeTouches.has(e.pointerId)) {
+      activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouches.size === 2 && state.camCtrl.spherical) {
+        const pts = [...activeTouches.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (state.camCtrl.pinchDist > 0) {
+          const delta = state.camCtrl.pinchDist - dist;
+          state.cameraFocus.active = false;
+          state.camCtrl.spherical.radius += delta * 0.03;
+          applyCameraBounds();
+        }
+        state.camCtrl.pinchDist = dist;
+        return;
+      }
+    }
+
+    // 3. Mover cámara (orbitar o desplazar)
+    if (state.camCtrl.active && state.camCtrl.pointerId === e.pointerId && state.camCtrl.spherical && state.camCtrl.target) {
+      const dx = e.clientX - state.camCtrl.lastX;
+      const dy = e.clientY - state.camCtrl.lastY;
+      const totalDist = Math.hypot(e.clientX - state.camCtrl.startX, e.clientY - state.camCtrl.startY);
+
+      if (!state.camCtrl.didDrag && totalDist > 6) {
+        state.camCtrl.didDrag = true;
+        state.cameraFocus.active = false;
+      }
+
+      if (state.camCtrl.didDrag) {
+        if (state.camCtrl.mode === "orbit") {
+          const rotSpeed = state.viewMode === "interior" ? 0.0055 : 0.006;
+          state.camCtrl.spherical.theta -= dx * rotSpeed;
+          state.camCtrl.spherical.phi -= dy * rotSpeed;
+        } else {
+          // Pan relativo a la orientación de la cámara
+          const panSpeed = state.camCtrl.spherical.radius * 0.0014;
+          const forward = state.scratch.vecA.subVectors(state.camCtrl.target, state.camera.position).normalize();
+          const right = state.scratch.vecB.crossVectors(forward, state.camera.up).normalize();
+          const up = state.scratch.vecC.crossVectors(right, forward).normalize();
+
+          state.camCtrl.target.addScaledVector(right, -dx * panSpeed);
+          state.camCtrl.target.addScaledVector(up, dy * panSpeed);
+        }
+        applyCameraBounds();
+      }
+
+      state.camCtrl.lastX = e.clientX;
+      state.camCtrl.lastY = e.clientY;
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (e.pointerType === "touch") {
+      activeTouches.delete(e.pointerId);
+    }
+
+    // 1. Soltar encendedor
+    if (state.draggingLighter) {
+      state.draggingLighter = false;
+      if (state.lighterGroup && state.cakeGroup && state.viewMode === "interior") {
+        const dist = Math.hypot(
+          state.lighterGroup.position.x - state.cakeGroup.position.x,
+          state.lighterGroup.position.z - state.cakeGroup.position.z
+        );
+        if (dist < 1.15) {
+          resetLighterPosition();
+          promptLightCakeCandles();
+          return;
+        }
+      }
+      hideLighterInNewSpot();
+      showToast(CONTENT.toasts.lighterHidAgain);
+      return;
+    }
+
+    const wasCtrlActive = state.camCtrl.active && state.camCtrl.pointerId === e.pointerId;
+    const wasDragging = state.camCtrl.didDrag;
+    if (wasCtrlActive) {
+      state.camCtrl.active = false;
+      state.camCtrl.pointerId = null;
+      state.camCtrl.didDrag = false;
+    }
+
+    // Si el usuario movió la cámara o usó botón derecho, NO contar como pulso ni disparar clics
+    if (!wasCtrlActive || wasDragging || e.button === 2) return;
+    if (!state.camera || !state.raycaster) return;
+    if (e.target.closest?.(`#${BTN_ID}, #${RESET_CAM_BTN_ID}, #${BACK_BTN_ID}, #${QUIZ_MODAL_ID}`)) return;
+    if (state.modalEl?.classList.contains("is-open")) return;
+    if (state.viewMode === "transitioning") return;
+
+    // 2. Solo si fue un toque/clic limpio (sin mover cámara) ejecutamos la lógica de interacción y pulsos
+    spawnConfettiBurst(e.clientX, e.clientY);
+
+    if (registerPulso()) return;
+
+    const ndc = getNormalizedPointer(e.clientX, e.clientY);
+    state.pointer.set(ndc.x, ndc.y);
+    state.raycaster.setFromCamera(state.pointer, state.camera);
+
+    if (state.viewMode === "exterior") {
+      if (state.saturnHitbox && state.raycaster.intersectObject(state.saturnHitbox, false).length > 0) {
+        handleSaturnClick();
+        return;
+      }
+
+      if (state.snowmanHitboxes.length > 0 && state.raycaster.intersectObjects(state.snowmanHitboxes, false).length > 0) {
+        handleSnowmanClick();
+        return;
+      }
+
+      if (state.doorHitbox && state.raycaster.intersectObject(state.doorHitbox, false).length > 0) {
+        handleDoorClick();
+        return;
+      }
+    } else if (state.viewMode === "interior") {
+      if (state.fireplaceHitboxes.length > 0 && state.raycaster.intersectObjects(state.fireplaceHitboxes, true).length > 0) {
+        handleFireplaceClick();
+        return;
+      }
+
+      if (state.tvHitboxes.length > 0 && state.raycaster.intersectObjects(state.tvHitboxes, true).length > 0) {
+        handleTvClick();
+        return;
+      }
+
+      if (state.turntableHitboxes.length > 0 && state.raycaster.intersectObjects(state.turntableHitboxes, true).length > 0) {
+        handleTurntableClick();
+        return;
+      }
+
+      if (state.sofaHitboxes.length > 0 && state.raycaster.intersectObjects(state.sofaHitboxes, true).length > 0) {
+        handleSofaClick();
+        return;
+      }
+
+      if (state.cakeHitboxes.length > 0 && state.raycaster.intersectObjects(state.cakeHitboxes, true).length > 0) {
+        handleCakeClick();
+        return;
+      }
+    }
+  };
+
+  const onWheel = (e) => {
+    if (!state.camera || !state.camCtrl.spherical) return;
+    if (e.target.closest?.(`#${QUIZ_MODAL_ID}`)) return;
+    if (state.modalEl?.classList.contains("is-open")) return;
+    if (state.viewMode === "transitioning") return;
+
+    e.preventDefault();
+    state.cameraFocus.active = false;
+    state.camCtrl.spherical.radius += e.deltaY * (state.viewMode === "interior" ? 0.004 : 0.008);
+    applyCameraBounds();
+  };
+
+  const onContextMenu = (e) => {
+    if (e.target.closest?.(`#${CONTAINER_ID}`)) {
+      e.preventDefault();
+    }
+  };
+
+  const onResize = () => {
+    if (!state.renderer || !state.camera) return;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    state.renderer.setSize(width, height);
+    applyCameraForCurrentMode();
+  };
+
+  const initThreeScene = async () => {
+    if (state.containerEl) return;
+
     const THREE = await loadThreeJs();
     state.THREE = THREE;
+    state.clock = new THREE.Clock();
+    state.raycaster = new THREE.Raycaster();
+    state.pointer = new THREE.Vector2();
 
     state.scratch.vecA = new THREE.Vector3();
     state.scratch.vecB = new THREE.Vector3();
     state.scratch.vecC = new THREE.Vector3();
     state.scratch.quat = new THREE.Quaternion();
     state.scratch.xAxis = new THREE.Vector3(1, 0, 0);
-    state.scratch.dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.55);
+    state.scratch.dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.72);
+
+    state.camCtrl.target = new THREE.Vector3();
+    state.camCtrl.spherical = new THREE.Spherical();
 
     const container = document.createElement("div");
     container.id = CONTAINER_ID;
     document.body.prepend(container);
     state.containerEl = container;
 
-    const fade = document.createElement("div");
-    fade.id = FADE_ID;
-    document.body.appendChild(fade);
-    state.fadeEl = fade;
-
-    const lowPower = isLowPowerDevice();
-    const initialDpr = Math.min(window.devicePixelRatio || 1, lowPower ? 1.4 : 1.85);
-    state.perf.currentDpr = initialDpr;
+    const fadeEl = document.createElement("div");
+    fadeEl.id = FADE_ID;
+    document.body.appendChild(fadeEl);
+    state.fadeEl = fadeEl;
 
     const renderer = new THREE.WebGLRenderer({
-      antialias: !lowPower,
+      antialias: !isLowPowerDevice(),
       powerPreference: "high-performance",
-      stencil: false,
-      depth: true
+      alpha: false
     });
-    renderer.setPixelRatio(initialDpr);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = false;
+
+    const maxDpr = isLowPowerDevice() ? 1.25 : 1.75;
+    state.perf.currentDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    renderer.setPixelRatio(state.perf.currentDpr);
+
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.28;
     container.appendChild(renderer.domElement);
     state.renderer = renderer;
 
     const m = getResponsiveCameraMetrics();
-    const camera = new THREE.PerspectiveCamera(m.fov, m.aspect, 0.1, 180);
+    const camera = new THREE.PerspectiveCamera(m.fov, m.aspect, 0.1, 220);
     state.camera = camera;
-    resetExteriorCamera();
 
     const textures = createProceduralTextures(THREE);
     state.exteriorScene = buildExteriorScene(THREE, textures);
     state.interiorScene = buildInteriorScene(THREE, textures);
+
+    resetExteriorCamera();
+    syncOpenState();
     syncFireplaceVisuals();
     syncSofaGlowVisuals();
     syncCakeCandlesVisuals();
     syncSnowmanVisuals();
-    state.raycaster = new THREE.Raycaster();
-    state.pointer = new THREE.Vector2();
-    state.clock = new THREE.Clock();
 
-    syncOpenState();
-
-    let resizeRaf = null;
-    const onResize = () => {
-      if (resizeRaf) cancelAnimationFrame(resizeRaf);
-      resizeRaf = requestAnimationFrame(() => {
-        if (!state.renderer || !state.camera) return;
-        const cap = Math.min(window.devicePixelRatio || 1, isLowPowerDevice() ? 1.4 : 1.85);
-        state.perf.currentDpr = cap;
-        state.renderer.setPixelRatio(cap);
-        state.renderer.setSize(window.innerWidth, window.innerHeight);
-        if (!state.cameraFocus.active) {
-          applyCameraForCurrentMode();
-        } else {
-          state.camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-          state.camera.updateProjectionMatrix();
-        }
-      });
-    };
     window.addEventListener("resize", onResize, { passive: true });
-    window.addEventListener("orientationchange", () => setTimeout(onResize, 120), { passive: true });
-
-    const releasePointerCaptureSafe = (pointerId) => {
-      if (pointerId !== undefined) {
-        try {
-          if (container.hasPointerCapture(pointerId)) {
-            container.releasePointerCapture(pointerId);
-          }
-        } catch (_) {}
-      }
-    };
-
-    container.addEventListener("pointerdown", (e) => {
-      if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
-
-      syncOpenState();
-      if (registerPulso()) return;
-
-      const ndc = getNormalizedPointer(e.clientX, e.clientY);
-      state.pointer.set(ndc.x, ndc.y);
-      state.raycaster.setFromCamera(state.pointer, state.camera);
-
-      if (state.viewMode === "exterior") {
-        if (state.saturnHitbox && state.raycaster.intersectObject(state.saturnHitbox, false).length > 0) {
-          handleSaturnClick();
-          return;
-        }
-        if (state.snowmanHitboxes.length && state.raycaster.intersectObjects(state.snowmanHitboxes, false).length > 0) {
-          handleSnowmanClick();
-          return;
-        }
-        if (state.doorHitbox && state.raycaster.intersectObject(state.doorHitbox, false).length > 0) {
-          handleDoorClick();
-          return;
-        }
-      } else if (state.viewMode === "interior") {
-        if (state.fireplaceHitboxes.length && state.raycaster.intersectObjects(state.fireplaceHitboxes, false).length > 0) {
-          handleFireplaceClick();
-          return;
-        }
-
-        if (!state.quest.fireplaceLit) {
-          showToast(CONTENT.toasts.coldCabinExitHint);
-          return;
-        }
-
-        if (state.lighterHitboxes.length && state.raycaster.intersectObjects(state.lighterHitboxes, false).length > 0) {
-          if (!state.quest.sofaSolved) {
-            return;
-          }
-          if (!state.quest.cakeCandlesLit) {
-            state.draggingLighter = true;
-            try {
-              container.setPointerCapture(e.pointerId);
-            } catch (_) {}
-            showToast(CONTENT.toasts.lighterGrabbed);
-            return;
-          }
-        }
-
-        if (state.tvHitboxes.length && state.raycaster.intersectObjects(state.tvHitboxes, false).length > 0) {
-          handleTvClick();
-          return;
-        }
-        if (state.turntableHitboxes.length && state.raycaster.intersectObjects(state.turntableHitboxes, false).length > 0) {
-          handleTurntableClick();
-          return;
-        }
-        if (state.cakeHitboxes.length && state.raycaster.intersectObjects(state.cakeHitboxes, false).length > 0) {
-          handleCakeClick();
-          return;
-        }
-        if (state.sofaHitboxes.length && state.raycaster.intersectObjects(state.sofaHitboxes, false).length > 0) {
-          handleSofaClick();
-          return;
-        }
-      }
-
-      spawnConfettiBurst(e.clientX, e.clientY);
-    });
-
-    container.addEventListener("pointermove", (e) => {
-      if (!state.draggingLighter || state.viewMode !== "interior") return;
-      if (!state.lighterGroup || !state.cakeGroup) return;
-
-      const rawNdc = getNormalizedPointer(e.clientX, e.clientY);
-      const clampedX = THREE.MathUtils.clamp(rawNdc.x, -0.88, 0.88);
-      const clampedY = THREE.MathUtils.clamp(rawNdc.y, -0.85, 0.85);
-
-      state.pointer.set(clampedX, clampedY);
-      state.raycaster.setFromCamera(state.pointer, state.camera);
-
-      if (!state.raycaster.ray.intersectPlane(state.scratch.dragPlane, state.scratch.vecA)) return;
-
-      state.lighterGroup.position.set(
-        THREE.MathUtils.clamp(state.scratch.vecA.x, -3.8, 3.4),
-        0.55,
-        THREE.MathUtils.clamp(state.scratch.vecA.z, -5.2, 0.6)
-      );
-
-      const cakeX = state.cakeGroup.position.x;
-      const cakeZ = state.cakeGroup.position.z;
-      const distToCake = Math.hypot(
-        state.lighterGroup.position.x - cakeX,
-        state.lighterGroup.position.z - cakeZ
-      );
-
-      if (distToCake < 0.55 && state.quest.sofaSolved && !state.quest.cakeCandlesLit) {
-        state.draggingLighter = false;
-        releasePointerCaptureSafe(e.pointerId);
-        resetLighterPosition();
-        promptLightCakeCandles();
-      }
-    });
-
-    const handleLighterDrop = (e) => {
-      if (!state.draggingLighter) return;
-      state.draggingLighter = false;
-      releasePointerCaptureSafe(e.pointerId);
-
-      hideLighterInNewSpot();
-      showToast(CONTENT.toasts.lighterHidAgain);
-    };
-
-    container.addEventListener("pointerup", handleLighterDrop);
-    container.addEventListener("pointercancel", handleLighterDrop);
+    window.addEventListener("pointerdown", onPointerDown, { passive: true });
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerUp, { passive: true });
+    window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("contextmenu", onContextMenu);
 
     animateThree();
   };
 
-  const syncHrs = (root = document) => {
+  const applyHrStyles = (root = document) => {
+    const hrs = root.querySelectorAll ? root.querySelectorAll("hr") : [];
     const animateHr = canRunAnimation();
-    root.querySelectorAll("hr").forEach((hr) => {
+    hrs.forEach((hr) => {
       hr.classList.add("seasonal-hr-modern");
       hr.classList.toggle("seasonal-hr-motion", animateHr);
     });
   };
 
-  const observeDynamicHrs = () => {
-    if (state.hrObserver || !document.body) return;
+  const observeHrs = () => {
+    if (state.hrObserver) state.hrObserver.disconnect();
     state.hrObserver = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (node.nodeType !== 1) continue;
-          if (node.tagName === "HR") syncHrs(node.parentElement || document);
-          else if (node.querySelector?.("hr")) syncHrs(node);
-        }
-      }
+      mutations.forEach((m) => {
+        m.addedNodes.forEach((node) => {
+          if (node.nodeType !== 1) return;
+          if (node.tagName === "HR") applyHrStyles(node.parentElement || document);
+          else applyHrStyles(node);
+        });
+      });
     });
     state.hrObserver.observe(document.body, { childList: true, subtree: true });
   };
 
-  const updateToggleButton = () => {
+  const updateButtonUI = () => {
     if (!state.buttonEl) return;
-    const active = state.motionEnabled;
-    state.buttonEl.innerHTML = active ? PAUSE_ICON_SVG : PLAY_ICON_SVG;
-    state.buttonEl.classList.toggle("is-paused", !active);
-    const label = active ? "Pausar animación" : "Reanudar animación";
-    state.buttonEl.setAttribute("aria-label", label);
-    state.buttonEl.setAttribute("title", label);
-    state.buttonEl.setAttribute("aria-pressed", String(!active));
+    const isRunning = state.motionEnabled;
+    state.buttonEl.innerHTML = isRunning ? PAUSE_ICON_SVG : PLAY_ICON_SVG;
+    state.buttonEl.setAttribute("aria-pressed", String(!isRunning));
+    state.buttonEl.setAttribute("aria-label", isRunning ? "Pausar animaciones" : "Reanudar animaciones");
+    state.buttonEl.title = isRunning ? "Pausar animaciones" : "Reanudar animaciones";
+    state.buttonEl.classList.toggle("is-paused", !isRunning);
   };
 
   const ensureControls = () => {
@@ -5264,11 +5463,31 @@
       btn.type = "button";
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        setMotionEnabled(!state.motionEnabled);
+        state.motionEnabled = !state.motionEnabled;
+        writeStoredMotionPreference(state.motionEnabled);
+        applyHrStyles(document);
+        updateButtonUI();
       });
       document.body.appendChild(btn);
       state.buttonEl = btn;
     }
+
+    if (!state.resetCamBtnEl) {
+      const resetBtn = document.createElement("button");
+      resetBtn.id = RESET_CAM_BTN_ID;
+      resetBtn.type = "button";
+      resetBtn.innerHTML = RESET_CAM_ICON_SVG;
+      resetBtn.setAttribute("aria-label", "Volver a la posición original");
+      resetBtn.title = "Volver a la posición original";
+      resetBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (state.viewMode === "transitioning") return;
+        returnCameraToStart();
+      });
+      document.body.appendChild(resetBtn);
+      state.resetCamBtnEl = resetBtn;
+    }
+
     if (!state.backBtnEl) {
       const backBtn = document.createElement("button");
       backBtn.id = BACK_BTN_ID;
@@ -5281,99 +5500,73 @@
       document.body.appendChild(backBtn);
       state.backBtnEl = backBtn;
     }
-    updateToggleButton();
+
+    updateButtonUI();
   };
 
-  const applyMotionState = () => {
-    syncHrs(document);
-    updateToggleButton();
-  };
-
-  const setMotionEnabled = (enabled) => {
-    state.motionEnabled = Boolean(enabled);
-    writeStoredMotionPreference(state.motionEnabled);
-    applyMotionState();
-  };
-
-  const bindGlobalEvents = () => {
+  const bindGlobalListeners = () => {
     if (state.listenersBound) return;
     state.listenersBound = true;
-
-    state.pollTimer = setInterval(syncOpenState, 1000);
-
     document.addEventListener("visibilitychange", () => {
       state.pageVisible = !document.hidden;
-      syncOpenState();
-      applyMotionState();
-    });
-
-    window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", (e) => {
-      try {
-        if (localStorage.getItem(STORAGE_KEY) === null) {
-          state.motionEnabled = !e.matches;
-          applyMotionState();
-        }
-      } catch (_) {}
+      applyHrStyles(document);
     });
   };
 
-  const init = (customConfig = {}) => {
-    state.theme = { ...winterTheme, ...(customConfig.theme || customConfig) };
-    if (customConfig.prize) {
-      state.prizeConfig = { ...PRIZE_CONFIG, ...customConfig.prize };
-    }
-    state.motionEnabled = readStoredMotionPreference();
+  const startUnlockPolling = () => {
+    clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => {
+      syncOpenState();
+    }, 1000);
+  };
 
+  const init = () => {
+    state.motionEnabled = readStoredMotionPreference();
+    state.isCurrentlyOpen = computeIsOpen();
     ensureStyles();
     ensureControls();
-    observeDynamicHrs();
-    bindGlobalEvents();
-    applyMotionState();
-    setupThreeScene();
+    applyHrStyles(document);
+    observeHrs();
+    bindGlobalListeners();
+    initThreeScene();
+    startUnlockPolling();
   };
 
   window.SeasonalSystem = {
-    init,
-    setPrizeRange(min, max) {
+    getTheme: () => ({ ...state.theme }),
+    isOpen: () => state.isCurrentlyOpen,
+    getQuestState: () => ({ ...state.quest }),
+    getPulso: () => state.pulso,
+    getRunCount: () => state.runCount,
+    getPrizeConfig: () => ({ ...state.prizeConfig }),
+    setPrizeRange: (min, max) => {
       state.prizeConfig.min = Number(min);
       state.prizeConfig.max = Number(max);
     },
-    clearUsedPrizes() {
-      writeUsedPrizes(new Set());
+    resetUsedPrizes: () => {
+      try {
+        localStorage.removeItem(state.prizeConfig.usedStorageKey);
+      } catch (_) {}
     },
-    getUsedPrizesCount: () => readUsedPrizes().size,
-    setUnlockUnixTime(unixSeconds) {
+    getUsedPrizes: () => [...readUsedPrizes()],
+    setDoorOpen: (value) => {
+      state.doorUnlockedOverride = typeof value === "boolean" ? value : null;
+      syncOpenState();
+    },
+    setUnlockUnixTime: (unixSeconds) => {
       state.theme.unlockUnixTime = Number(unixSeconds);
       state.doorUnlockedOverride = null;
       syncOpenState();
     },
-    setDoorUnlocked(unlocked) {
-      state.doorUnlockedOverride = typeof unlocked === "boolean" ? unlocked : null;
-      syncOpenState();
-    },
-    enterCabin: enterCabinSequence,
-    exitCabin,
-    getInteriorScene: () => state.interiorScene,
-    getThree: () => state.THREE,
-    setMotionEnabled,
-    toggleMotion: () => setMotionEnabled(!state.motionEnabled),
-    getState: () => ({
-      theme: state.theme.name,
-      nowUnixTime: nowUnixSeconds(),
-      unlockUnixTime: state.theme.unlockUnixTime,
-      isOpen: state.isCurrentlyOpen,
-      viewMode: state.viewMode,
-      motionEnabled: state.motionEnabled,
-      prizeRange: { min: state.prizeConfig.min, max: state.prizeConfig.max },
-      usedPrizesCount: readUsedPrizes().size,
-      quest: { ...state.quest }
-    })
+    resetQuest: () => resetQuestFromStart(),
+    resetCamera: () => returnCameraToStart(),
+    enterCabin: () => enterCabinSequence(),
+    exitCabin: () => exitCabin(),
+    getViewMode: () => state.viewMode
   };
 
-  window.applySeasonalBackground = init;
-
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => init(), { once: true });
+    document.addEventListener("DOMContentLoaded", init, { once: true });
   } else {
     init();
   }
